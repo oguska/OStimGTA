@@ -96,6 +96,8 @@ inline std::string formatActorPlaceholders(std::string text, const std::vector<s
     if (actorNames.empty()) return text;
     for (size_t i = 0; i < actorNames.size(); ++i) {
         const std::string tok = "{" + std::to_string(i) + "}";
+        // Fix missing apostrophe in English OStim nav strings like "hold {1}s chin" -> "hold Партнёр's chin"
+        text = replaceAll(std::move(text), tok + "s ", actorNames[i] + "'s ");
         text = replaceAll(std::move(text), tok, actorNames[i]);
     }
     return text;
@@ -104,10 +106,11 @@ inline std::string formatActorPlaceholders(std::string text, const std::vector<s
 // Skyrim units -> GTA VI meters (1 Skyrim unit ~ 1/70 m)
 constexpr float kSkyrimToMeters = 1.0f / 70.0f;
 
-// Normalize OStim furniture hierarchy so "bed" matches "singlebed"/"doublebed"/"bedroll", etc.
+// Normalize OStim furniture hierarchy so "bed" matches "singlebed"/"doublebed"/"bedroll",
+// and GTA VI bridge aliases ("couch"/"sofa", "desk"/"counter"/"bar", "vehicle"/"car") resolve cleanly.
 inline std::string canonicalFurniture(std::string f) {
     f = toLower(trim(f));
-    if (f == "none" || f == "ground") return "";
+    if (f == "none" || f == "ground" || f == "floor") return "";
     return f;
 }
 
@@ -118,27 +121,28 @@ inline bool furnitureMatches(const std::string& nodeFurnRaw, const std::string& 
         return nf.empty();
     }
     if (nf == sf) return true;
-    // Hierarchy matching (matches OStimNG furniture supertypes)
+    // Hierarchy matching (matches OStimNG furniture supertypes + GTA VI bridge aliases)
     if (sf == "bed") {
         return nf == "bed" || nf == "doublebed" || nf == "singlebed" || nf == "bedroll";
     }
     if (sf == "doublebed" || sf == "singlebed") {
         return nf == sf || nf == "bed";
     }
-    if (sf == "bench") {
-        return nf == "bench" || nf == "chair";
+    if (sf == "bench" || sf == "couch" || sf == "sofa") {
+        return nf == "bench" || nf == "chair" || nf == "couch" || nf == "sofa";
     }
-    if (sf == "table") {
-        return nf == "table" || nf == "alchemytable" || nf == "enchantingtable";
+    if (sf == "chair") {
+        return nf == "chair" || nf == "bench" || nf == "couch" || nf == "sofa";
     }
-    if (sf == "car_hood" || sf == "car_trunk") {
-        return nf == sf || nf == "table" || nf == "bench" || nf == "wall" || nf == "bed";
+    if (sf == "table" || sf == "desk" || sf == "counter" || sf == "bar") {
+        return nf == "table" || nf == "alchemytable" || nf == "enchantingtable" ||
+               nf == "desk" || nf == "counter" || nf == "bar";
     }
-    if (sf == "car_backseat") {
-        return nf == sf || nf == "bench" || nf == "bed" || nf == "chair" || nf == "doublebed" || nf == "singlebed";
+    if (sf == "vehicle" || sf == "car") {
+        return nf == "vehicle" || nf == "car" || nf.rfind("car_", 0) == 0;
     }
-    if (sf == "car_interior" || sf == "vehicle") {
-        return nf == sf || nf == "chair" || nf == "bench" || nf == "bed";
+    if (sf.rfind("car_", 0) == 0) {
+        return nf == sf || nf == "vehicle" || nf == "car";
     }
     return false;
 }
@@ -622,6 +626,50 @@ public:
         return (it != nodes_.end()) ? &it->second : nullptr;
     }
 
+    // Other stages of the same animation (without `id` itself): the strict "Next" sequence, plus the stage links that
+    // the Sims converter writes ("Stage -> X" / "Prev Stage: X"). Its plain "Next: X" links join unrelated scenes and
+    // are ignored. Only scenes with the same furniture and the same cast in the same slots count.
+    std::vector<std::string> stageSiblings(const std::string& id) const {
+        std::vector<std::string> out;
+        const SceneNode* start = findNode(id);
+        if (start == nullptr) return out;
+        auto compatible = [&](const SceneNode& n) {
+            if (!n.hasAnimation || n.actors.size() != start->actors.size() || n.furnitureType != start->furnitureType ||
+                n.modpack != start->modpack) return false;
+            for (size_t i = 0; i < n.actors.size(); ++i) {
+                if (n.actors[i].intendedSex != start->actors[i].intendedSex) return false;
+            }
+            return true;
+        };
+        auto isStageNav = [](const NavOption& nav) {
+            return nav.descriptionKey.rfind("Stage -> ", 0) == 0 || nav.descriptionKey.rfind("Prev Stage: ", 0) == 0;
+        };
+        std::unordered_map<std::string, bool> seen{{start->id, true}};
+        std::vector<const SceneNode*> open{start};
+        auto visit = [&](const SceneNode& n) {
+            if (out.size() >= 64 || seen.count(n.id) != 0 || !compatible(n)) return;
+            seen.emplace(n.id, true);
+            out.push_back(n.id);
+            open.push_back(&n);
+        };
+        while (!open.empty()) {
+            const SceneNode* cur = open.back();
+            open.pop_back();
+            for (const NavOption& nav : cur->navigations) {
+                if (!isStageNav(nav)) continue;
+                if (const SceneNode* n = findNode(nav.destination)) visit(*n);
+            }
+        }
+        if (!start->seqHead.empty()) {
+            int guard = 0;
+            for (const SceneNode* n = findNode(start->seqHead); n != nullptr && guard < 256; ++guard) {
+                visit(*n);
+                n = n->seqNext.empty() ? nullptr : findNode(n->seqNext);
+            }
+        }
+        return out;
+    }
+
     const AnimClipMeta* findAnimMeta(const std::string& animStem) const {
         const std::string k = strutil::toLower(animStem);
         auto it = animMeta_.find(k);
@@ -969,12 +1017,15 @@ private:
     void loadTranslations(const std::filesystem::path& dir) {
         std::error_code ec;
         if (!std::filesystem::exists(dir, ec)) return;
-        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-            if (!entry.is_regular_file()) continue;
-            const std::string ext = strutil::toLower(entry.path().extension().string());
+        std::filesystem::directory_iterator it(
+            dir, std::filesystem::directory_options::skip_permission_denied, ec);
+        for (; !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+            std::error_code fec;
+            if (!it->is_regular_file(fec)) continue;
+            const std::string ext = strutil::toLower(json_detail::pathToUtf8(it->path().extension()));
             if (ext != ".txt") continue;
 
-            std::ifstream f(entry.path(), std::ios::binary);
+            std::ifstream f(it->path(), std::ios::binary);
             if (!f.is_open()) continue;
             std::string line;
             bool firstLine = true;
@@ -1006,14 +1057,16 @@ private:
         if (!std::filesystem::exists(animDir, ec)) return;
 
         // 1. Single fast directory_iterator pass to collect existing *.oanim filenames (ZERO file opens!)
-        std::unordered_set<std::string> diskStems;
-        diskStems.reserve(16384);
-        for (const auto& entry : std::filesystem::directory_iterator(
-                 animDir, std::filesystem::directory_options::skip_permission_denied, ec)) {
-            if (!entry.is_regular_file(ec)) continue;
-            const auto& p = entry.path();
-            if (strutil::toLower(p.extension().string()) != ".oanim") continue;
-            diskStems.insert(strutil::toLower(p.stem().string()));
+        std::unordered_map<std::string, std::filesystem::path> diskFiles;
+        diskFiles.reserve(16384);
+        std::filesystem::directory_iterator it(
+            animDir, std::filesystem::directory_options::skip_permission_denied, ec);
+        for (; !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+            std::error_code fec;
+            if (!it->is_regular_file(fec)) continue;
+            const auto& p = it->path();
+            if (strutil::toLower(json_detail::pathToUtf8(p.extension())) != ".oanim") continue;
+            diskFiles.emplace(strutil::toLower(json_detail::pathToUtf8(p.stem())), p);
         }
 
         // 2. Trust manifest.json metadata directly for clips present on disk without opening 12,000+ .oanim files
@@ -1027,7 +1080,7 @@ private:
                     animMeta_.reserve(anims->size() + 64);
                     for (const auto& kv : anims->asObject()) {
                         std::string stem = strutil::toLower(kv.first);
-                        if (diskStems.find(stem) == diskStems.end()) {
+                        if (diskFiles.find(stem) == diskFiles.end()) {
                             ++loadStats_.missingManifestClips;
                             continue;
                         }
@@ -1057,14 +1110,14 @@ private:
         }
 
         // 3. Only inspect 48-byte .oanim headers on disk for clips NOT listed in manifest.json
-        if (animMeta_.size() < diskStems.size()) {
-            animMeta_.reserve(diskStems.size());
+        if (animMeta_.size() < diskFiles.size()) {
+            animMeta_.reserve(diskFiles.size());
         }
-        for (const std::string& stem : diskStems) {
-            if (animMeta_.find(stem) != animMeta_.end()) continue;
+        for (const auto& kv : diskFiles) {
+            if (animMeta_.find(kv.first) != animMeta_.end()) continue;
             AnimClipMeta meta{};
-            if (readOAnimHeaderMeta(animDir / (stem + ".oanim"), meta)) {
-                animMeta_.emplace(stem, std::move(meta));
+            if (readOAnimHeaderMeta(kv.second, meta)) {
+                animMeta_.emplace(kv.first, std::move(meta));
                 ++loadStats_.diskOnlyClips;
             }
         }
@@ -1073,16 +1126,19 @@ private:
     void loadActions(const std::filesystem::path& dir) {
         std::error_code ec;
         if (!std::filesystem::exists(dir, ec)) return;
-        for (const auto& entry : std::filesystem::directory_iterator(
-                 dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
-            if (!entry.is_regular_file(ec)) continue;
-            if (strutil::toLower(entry.path().extension().string()) != ".json") continue;
+        std::filesystem::directory_iterator it(
+            dir, std::filesystem::directory_options::skip_permission_denied, ec);
+        for (; !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+            std::error_code fec;
+            if (!it->is_regular_file(fec)) continue;
+            const auto& p = it->path();
+            if (strutil::toLower(json_detail::pathToUtf8(p.extension())) != ".json") continue;
 
             JsonValue root;
-            if (!loadJsonPathFast(entry.path(), root) || !root.isObject()) continue;
+            if (!loadJsonPathFast(p, root) || !root.isObject()) continue;
 
             ActionDef ad{};
-            ad.id = strutil::toLower(entry.path().stem().string());
+            ad.id = strutil::toLower(json_detail::pathToUtf8(p.stem()));
             if (const JsonValue* aliases = root.find("aliases"); aliases && aliases->isArray()) {
                 for (const JsonValue& av : aliases->asArray()) {
                     if (av.isString()) {
@@ -1117,16 +1173,18 @@ private:
         nodes_.reserve(8192);
         nodeOrder_.reserve(8192);
 
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(
-                 dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
-            if (!entry.is_regular_file(ec)) continue;
-            const auto& p = entry.path();
-            if (strutil::toLower(p.extension().string()) != ".json") continue;
+        std::filesystem::recursive_directory_iterator it(
+            dir, std::filesystem::directory_options::skip_permission_denied, ec);
+        for (; !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+            std::error_code fec;
+            if (!it->is_regular_file(fec)) continue;
+            const auto& p = it->path();
+            if (strutil::toLower(json_detail::pathToUtf8(p.extension())) != ".json") continue;
 
             JsonValue root;
             if (!loadJsonPathFast(p, root) || !root.isObject()) continue;
 
-            const std::string stemRaw = p.stem().string();
+            const std::string stemRaw = json_detail::pathToUtf8(p.stem());
             SceneNode node{};
             node.id                = strutil::toLower(stemRaw);
             node.fileStem          = stemRaw;
@@ -1394,18 +1452,63 @@ private:
         linkSequences();
     }
 
-    // "Next" / "Next(climax)" navigation or a next / arrow_right icon.
+    // "Next" / "Next(climax)" / "Next: ..." navigation or a next / arrow_right icon (excluding hub pagination).
     static bool isForwardNav(const NavOption& nav) {
+        const std::string& raw = nav.descriptionKey.empty() ? nav.description : nav.descriptionKey;
         std::string d;
-        d.reserve(nav.descriptionKey.size());
-        for (const char ch : nav.descriptionKey) {
+        d.reserve(raw.size());
+        for (const char ch : raw) {
             if (ch != ' ') d.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
         }
-        if (d == "next" || d == "next(climax)") return true;
+        if (d.rfind("nextpage", 0) == 0 || d.rfind("back", 0) == 0 ||
+            d.rfind("prev", 0) == 0 || d.rfind("return", 0) == 0) {
+            return false;
+        }
+        if (d == "next" || d == "next(climax)" || d.rfind("next:", 0) == 0) return true;
         const size_t slash = nav.icon.find_last_of('/');
         const std::string icon = strutil::toLower(slash == std::string::npos ? nav.icon : nav.icon.substr(slash + 1));
         return icon == "next" || icon == "arrow_right";
     }
+
+public:
+    // Finds the best valid "Next" navigation index on `node` for Automatic Next Navigation:
+    //   1. Exact match for precomputed linear chain `node.seqNext` (preserves routeNodes transitions).
+    //   2. Explicit forward `Next` / `Next(climax)` / `Next: ...` / `arrow_right` navigation.
+    //   3. SLAL multi-stage forward link (`"(Stage N)"` without Back/Prev/Return).
+    // Returns -1 if no valid Next target exists for `actorCount`.
+    int findAutoNextNavIndex(const SceneNode& node, int expectedActorCount) const {
+        auto validDst = [&](const NavOption& opt) -> bool {
+            if (opt.destination.empty() || opt.destination == node.id) return false;
+            const SceneNode* dst = findNode(opt.destination);
+            return dst && dst->hasAnimation && !dst->isTransition &&
+                   dst->actorCount() == expectedActorCount;
+        };
+
+        if (!node.seqNext.empty()) {
+            for (size_t i = 0; i < node.navigations.size(); ++i) {
+                if (node.navigations[i].destination == node.seqNext && validDst(node.navigations[i])) {
+                    return static_cast<int>(i);
+                }
+            }
+        }
+        for (size_t i = 0; i < node.navigations.size(); ++i) {
+            if (isForwardNav(node.navigations[i]) && validDst(node.navigations[i])) {
+                return static_cast<int>(i);
+            }
+        }
+        for (size_t i = 0; i < node.navigations.size(); ++i) {
+            const NavOption& opt = node.navigations[i];
+            if (!validDst(opt)) continue;
+            const std::string low = strutil::toLower(opt.descriptionKey.empty() ? opt.description : opt.descriptionKey);
+            if (low.rfind("back", 0) == 0 || low.rfind("prev", 0) == 0 || low.rfind("return", 0) == 0) continue;
+            if (low.find("(stage ") != std::string::npos) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    }
+
+private:
 
     // Orders scenes along their forward navigations. Only strict one-to-one links count (a scene with one forward
     // target that no other scene also leads to), so branching or merging graphs stay unordered; every chain is

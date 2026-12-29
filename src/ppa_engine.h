@@ -63,11 +63,13 @@ inline float smoothstep01(float x) {
 struct PenisTipTelemetry {
     float   tipPos[3]     = {0.0f, 0.0f, 0.0f};
     float   tipDir[3]     = {0.0f, 1.0f, 0.0f};
+    float   basePos[3]    = {0.0f, 0.0f, 0.0f};
     float   climaxThrob   = 0.0f;
     float   erectFactor   = 0.0f;
     float   depth01       = 0.0f;
     int     partnerIdx    = -1;
     bool    isPenetrating = false;
+    bool    hasBasePos    = false;
     bool    valid         = false;
     double  timestampSec  = 0.0;
 };
@@ -125,6 +127,7 @@ struct PpaInput {
     bool      isAfterglow      = false;
     bool      isEngaged        = false;  // true if oral/vaginal/anal/handjob active
     bool      isPenetrating    = false;  // true if vaginal/anal/oral contact depth valid
+    int8_t    erectionOverride = 0;      // 0 = Auto (PPA arousal), 1 = Force Erect, 2 = Force Flaccid
     int       partnerActorIdx  = -1;     // receiver actor index for thrust-impact coupling
     float     partnerDist      = 1.0f;   // base-to-opening distance (m) when isPenetrating
     float     baseWorldPos[3]  = {0.0f, 0.0f, 0.0f};
@@ -241,8 +244,13 @@ inline PpaOutput stepActor(PpaActorState& st,
     const bool  flaccidCmd = (in.sosBend <= -10);
 
     // 1. Target arousal-driven erection (1.0 when engaged or aroused; smooth ramp in idle; mild softening in afterglow)
+    //    Manual per-actor erectionOverride (0=Auto, 1=Force Erect, 2=Force Flaccid) takes precedence when non-zero.
     float targetErect = 0.0f;
-    if (!flaccidCmd) {
+    if (in.erectionOverride == 2) {
+        targetErect = 0.0f;
+    } else if (in.erectionOverride == 1) {
+        targetErect = 1.0f;
+    } else if (!flaccidCmd) {
         if (!ppaEnabled || in.isEngaged || in.isPenetrating || in.isClimaxing) {
             targetErect = 1.0f;
         } else if (in.isAfterglow) {

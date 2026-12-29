@@ -1176,7 +1176,7 @@ inline void onUpdateBBox(uintptr_t groom, uintptr_t outBox, uintptr_t skelPtr) {
 //  Lifecycle (Install / Shutdown / Diagnostics)
 // ============================================================================
 inline bool install(uintptr_t gameBase) {
-    if (!gameBase || addr::g_resolution.decision != addr::Decision::KnownBuild) return false;
+    if (!gameBase || !addr::g_resolution.isKnownLayout()) return false;
     g_gameBase = gameBase;
 
     uint8_t biBytes[16] = {};

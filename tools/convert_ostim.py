@@ -48,8 +48,10 @@ if SCRIPT_DIR not in sys.path:
 
 try:
     import inspect_hkx as ih  # noqa: E402
+    import oanim_writer as ow  # noqa: E402
 except ImportError:
     from tools import inspect_hkx as ih  # type: ignore  # noqa: E402
+    from tools import oanim_writer as ow  # type: ignore  # noqa: E402
 
 
 class ConversionCancelled(Exception):
@@ -233,6 +235,29 @@ GENERIC_PACKS: List[Tuple[str, str]] = []
 _GENERIC_SKIP_DIRS = {"behaviors", "nemesis_engine", "anim-objects", "_zips", ".git", ".github", "source", "sources"}
 
 
+def _is_non_character_actor_path(parts_lower: Sequence[str]) -> bool:
+    """Return True if path contains meshes/actors/<X> where <X> != 'character'."""
+    for i in range(len(parts_lower) - 2):
+        if parts_lower[i] == "meshes" and parts_lower[i + 1] == "actors":
+            if parts_lower[i + 2] != "character":
+                return True
+    return False
+
+
+def _is_non_animation_hkx_filename(filename: str) -> bool:
+    """Return True for skeleton, ragdoll, behavior, or default character definition HKX files."""
+    low = filename.lower()
+    if not low.endswith(".hkx"):
+        return False
+    if low in ("defaultfemale.hkx", "defaultmale.hkx"):
+        return True
+    if low.startswith(("skeleton", "ragdoll")):
+        return True
+    if "behavior" in low:
+        return True
+    return False
+
+
 def register_generic_pack(label: str, folder: str) -> None:
     """Register a user-added OStim Standalone add-on whose layout is auto-detected."""
     if label not in PACK_ORDER:
@@ -291,8 +316,13 @@ def make_generic_excluder(root: str) -> Callable[[str], bool]:
     def excl(path: str) -> bool:
         rel = os.path.relpath(os.path.abspath(path), root_abs)
         parts = [p for p in re.split(r"[\\/]+", rel) if p and p != "."]
+        parts_low = [p.lower() for p in parts]
+        if _is_non_character_actor_path(parts_low):
+            return True
+        if parts_low and _is_non_animation_hkx_filename(parts_low[-1]):
+            return True
         for i, part in enumerate(parts):
-            low = part.lower()
+            low = parts_low[i]
             if low in _GENERIC_SKIP_DIRS:
                 return True
             if "spawn" in low and _is_spawn_variant(root_abs, parts, i):
@@ -336,21 +366,171 @@ def scan_generic_pack_layout(root: str) -> Dict[str, List[str]]:
     return out
 
 
-def count_generic_pack(root: str) -> Tuple[int, int]:
-    """(.hkx clips, scene JSONs) an add-on would contribute; 0, 0 means it is not an OStim add-on."""
-    layout = scan_generic_pack_layout(root)
+def scan_external_pack_files(root: str) -> Tuple[List[str], List[str]]:
+    """Find Sims 4 WickedWhims (.package) and Virt-A-Mate (.var/.bvh/Timeline .json/.vap) files.
+    Accepts either a directory or a single direct file path."""
+    ww_files: List[str] = []
+    vam_files: List[str] = []
+    if not root:
+        return ww_files, vam_files
+    if os.path.isfile(root):
+        fl = os.path.basename(root).lower()
+        if fl.endswith(".package"):
+            ww_files.append(root)
+        elif fl.endswith((".var", ".bvh")):
+            vam_files.append(root)
+        elif fl.endswith((".json", ".vap")) and fl != "meta.json" and not fl.startswith(".ready_"):
+            try:
+                with open(root, "rb") as fh:
+                    head = fh.read(65536)
+                if b'"Clips"' in head or (b'"atoms"' in head and b'"storables"' in head):
+                    vam_files.append(root)
+            except OSError:
+                pass
+        return ww_files, vam_files
+    if not os.path.isdir(root):
+        return ww_files, vam_files
     excl = make_generic_excluder(root)
-    hkx = scenes = 0
+    for dp, dn, fn in os.walk(root):
+        dn[:] = [d for d in sorted(dn) if d != "__MACOSX" and not excl(os.path.join(dp, d))]
+        parts_low = [p.lower() for p in re.split(r"[\\/]+", os.path.relpath(dp, root))]
+        in_ostim_tree = "ostim" in parts_low
+        for f in sorted(fn):
+            if f.startswith("._"):
+                continue
+            fl = f.lower()
+            full = os.path.join(dp, f)
+            if fl.endswith(".package"):
+                ww_files.append(full)
+            elif fl.endswith((".var", ".bvh")):
+                vam_files.append(full)
+            elif fl.endswith((".json", ".vap")) and not in_ostim_tree and fl != "meta.json" and not fl.startswith(".ready_"):
+                try:
+                    with open(full, "rb") as fh:
+                        head = fh.read(65536)
+                    if b'"Clips"' in head or (b'"atoms"' in head and b'"storables"' in head):
+                        vam_files.append(full)
+                except OSError:
+                    pass
+    return ww_files, vam_files
+
+
+def is_pure_external_pack_source(path: str) -> bool:
+    """Return True if *path* (file or unpacked dir) contains ONLY Sims 4 WW / VaM assets
+    and zero Skyrim OStim/SLAL meshes, scenes, icons, sounds, or translations."""
+    if not path:
+        return False
+    ww_files, vam_files = scan_external_pack_files(path)
+    if not ww_files and not vam_files:
+        return False
+    if os.path.isfile(path):
+        return True
+    layout = scan_generic_pack_layout(path)
+    if layout["icons"] or layout["sounds"] or layout["translations"]:
+        return False
+    excl = make_generic_excluder(path)
     for md in layout["meshes"]:
         for dp, dn, fn in os.walk(md):
             dn[:] = [d for d in dn if not excl(os.path.join(dp, d))]
-            hkx += sum(1 for f in fn if f.lower().endswith(".hkx"))
+            if any(f.lower().endswith(".hkx") and not excl(os.path.join(dp, f)) for f in fn):
+                return False
     for od in layout["ostim"]:
         for dp, dn, fn in os.walk(od):
             dn[:] = [d for d in dn if not excl(os.path.join(dp, d))]
             if "scenes" in [p.lower() for p in re.split(r"[\\/]+", os.path.relpath(dp, od))]:
-                scenes += sum(1 for f in fn if f.lower().endswith(".json"))
-    return hkx, scenes
+                if any(f.lower().endswith(".json") for f in fn):
+                    return False
+    try:
+        import convert_slal  # type: ignore
+        if convert_slal.count_slal_pack(path, excl=excl) > 0:
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def count_generic_pack(root: str) -> Tuple[int, int]:
+    """(clips, scenes) an add-on would contribute (OStim/SLAL .hkx, Sims 4 WW .package, or VaM .var/.bvh).
+    Accepts either an unpacked directory or a single external file (.package/.var/.bvh/.json/.vap)."""
+    if os.path.isdir(root):
+        try:
+            import bsa_extract  # type: ignore
+            bsa_extract.ensure_bsas_extracted(root)
+        except Exception:
+            pass
+        layout = scan_generic_pack_layout(root)
+        excl = make_generic_excluder(root)
+        hkx = scenes = 0
+        for md in layout["meshes"]:
+            for dp, dn, fn in os.walk(md):
+                dn[:] = [d for d in dn if not excl(os.path.join(dp, d))]
+                hkx += sum(1 for f in fn if f.lower().endswith(".hkx") and not excl(os.path.join(dp, f)))
+        for od in layout["ostim"]:
+            for dp, dn, fn in os.walk(od):
+                dn[:] = [d for d in dn if not excl(os.path.join(dp, d))]
+                if "scenes" in [p.lower() for p in re.split(r"[\\/]+", os.path.relpath(dp, od))]:
+                    scenes += sum(1 for f in fn if f.lower().endswith(".json"))
+        if scenes == 0:
+            try:
+                import convert_slal  # type: ignore
+                scenes += convert_slal.count_slal_pack(root, excl=excl)
+            except Exception:
+                pass
+        if hkx > 0 or scenes > 0:
+            return hkx, scenes
+
+    # Fallback: count Sims 4 WickedWhims (.package) and Virt-A-Mate (.var/.bvh/Timeline) animations
+    ww_files, vam_files = scan_external_pack_files(root)
+    ext_clips = 0
+    ext_scenes = 0
+    if ww_files:
+        try:
+            import convert_sims4_ww as s4ww
+            for pf in ww_files:
+                entries = s4ww.read_dbpf_package(pf)
+                n_clip = sum(1 for e in entries if e.res_type == s4ww.TYPE_CLIP)
+                ext_clips += n_clip
+                xml_cnt = 0
+                for e in entries:
+                    if e.res_type == s4ww.TYPE_SNIPPET_XML:
+                        xml_cnt += len(s4ww.parse_ww_xml(e.data, {}))
+                ext_scenes += xml_cnt if xml_cnt > 0 else n_clip
+        except Exception:
+            ext_clips += len(ww_files)
+            ext_scenes += len(ww_files)
+    if vam_files:
+        try:
+            import zipfile as _zf
+            for vf in vam_files:
+                vl = vf.lower()
+                if vl.endswith(".bvh"):
+                    ext_clips += 1
+                    ext_scenes += 1
+                elif vl.endswith(".var"):
+                    with _zf.ZipFile(vf, "r") as zf:
+                        for zn in zf.namelist():
+                            znl = zn.lower()
+                            if znl == "meta.json":
+                                continue
+                            if znl.endswith(".bvh"):
+                                ext_clips += 1
+                                ext_scenes += 1
+                            elif znl.endswith((".json", ".vap")):
+                                raw = zf.read(zn)
+                                if b'"Controllers"' in raw and b'"AnimationName"' in raw:
+                                    n_cl = raw.count(b'"AnimationName"')
+                                    ext_clips += max(1, n_cl)
+                                    ext_scenes += max(1, n_cl)
+                elif vl.endswith((".json", ".vap")):
+                    with open(vf, "rb") as fh:
+                        raw = fh.read()
+                    n_cl = raw.count(b'"AnimationName"')
+                    ext_clips += max(1, n_cl)
+                    ext_scenes += max(1, n_cl)
+        except Exception:
+            ext_clips += len(vam_files)
+            ext_scenes += len(vam_files)
+    return ext_clips, ext_scenes
 
 
 # ---------------------------------------------------------------------------
@@ -420,6 +600,30 @@ def qrot_batch(q: np.ndarray, v: np.ndarray) -> np.ndarray:
     qw = q[..., 3:4]
     t = 2.0 * np.cross(qxyz, v)
     return v + qw * t + np.cross(qxyz, t)
+
+
+def qslerp_batch(q0: np.ndarray, q1: np.ndarray, t: np.ndarray) -> np.ndarray:
+    """Vectorized spherical linear interpolation between (M, 4) unit xyzw quaternions.
+
+    `t` has shape (M, 1) with values in [0, 1].
+    """
+    dot = np.einsum("ij,ij->i", q0, q1)
+    q1_adj = np.where((dot < 0.0)[:, None], -q1, q1)
+    dot = np.clip(np.abs(dot), 0.0, 1.0)
+
+    nlerp = qnorm_batch((1.0 - t) * q0 + t * q1_adj)
+    use_slerp = dot < 0.9995
+    if not np.any(use_slerp):
+        return nlerp
+
+    out = nlerp.copy()
+    theta = np.arccos(dot[use_slerp])
+    sin_theta = np.sin(theta)
+    t_sub = t[use_slerp, 0]
+    w0 = np.sin((1.0 - t_sub) * theta) / sin_theta
+    w1 = np.sin(t_sub * theta) / sin_theta
+    out[use_slerp] = qnorm_batch(w0[:, None] * q0[use_slerp] + w1[:, None] * q1_adj[use_slerp])
+    return out
 
 
 def enforce_hemisphere_continuity(quats: np.ndarray) -> np.ndarray:
@@ -494,6 +698,44 @@ def sample_tracks_batch(
 ) -> Tuple[Dict[int, np.ndarray], Dict[int, np.ndarray]]:
     """Sample local positions & rotations for required tracks at all sample_times."""
     num_frames = sample_times.shape[0]
+    local_pos: Dict[int, np.ndarray] = {t: np.empty((num_frames, 3), dtype=np.float64) for t in track_ids}
+    local_rot: Dict[int, np.ndarray] = {t: np.empty((num_frames, 4), dtype=np.float64) for t in track_ids}
+
+    if info.anim_type == 1 or info.anim_class == "hkaInterleavedUncompressedAnimation":
+        n_tracks = info.num_transform_tracks
+        src_frames = info.num_frames
+        if n_tracks <= 0 or src_frames <= 0 or not info.interleaved_transforms:
+            raise ValueError(
+                f"Empty interleaved animation data in {info.path} "
+                f"(frames={src_frames}, tracks={n_tracks}, bytes={len(info.interleaved_transforms)})"
+            )
+        expected_floats = src_frames * n_tracks * 12
+        arr = np.frombuffer(info.interleaved_transforms, dtype="<f4", count=expected_floats).reshape(
+            src_frames, n_tracks, 12
+        )
+        if src_frames <= 1 or info.duration <= 0.0:
+            global_frames = np.zeros(num_frames, dtype=np.float64)
+        else:
+            frame_dt = info.frame_duration if info.frame_duration > 0.0 else (info.duration / (src_frames - 1))
+            global_frames = np.clip(sample_times / frame_dt, 0.0, float(src_frames - 1))
+        f0 = np.floor(global_frames).astype(np.int32)
+        f1 = np.minimum(f0 + 1, src_frames - 1)
+        alpha = (global_frames - f0)[:, None]
+        for tid in track_ids:
+            p0 = arr[f0, tid, 0:3].astype(np.float64)
+            p1 = arr[f1, tid, 0:3].astype(np.float64)
+            local_pos[tid] = (1.0 - alpha) * p0 + alpha * p1
+            r0 = qnorm_batch(arr[f0, tid, 4:8].astype(np.float64))
+            r1 = qnorm_batch(arr[f1, tid, 4:8].astype(np.float64))
+            local_rot[tid] = qslerp_batch(r0, r1, alpha)
+        return local_pos, local_rot
+
+    if info.anim_class != "hkaSplineCompressedAnimation":
+        raise ValueError(
+            f"Unsupported animation class/type in {info.path}: "
+            f"class={info.anim_class!r}, type={info.anim_type}"
+        )
+
     frames_per_block = max(1, info.max_frames_per_block - 1)
     if info.frame_duration > 0.0:
         global_frames = np.clip(
@@ -506,9 +748,6 @@ def sample_tracks_batch(
 
     block_indices = np.minimum((global_frames // frames_per_block).astype(np.int32), info.num_blocks - 1)
     local_frames = global_frames - block_indices * frames_per_block
-
-    local_pos: Dict[int, np.ndarray] = {t: np.empty((num_frames, 3), dtype=np.float64) for t in track_ids}
-    local_rot: Dict[int, np.ndarray] = {t: np.empty((num_frames, 4), dtype=np.float64) for t in track_ids}
 
     for b in range(info.num_blocks):
         frame_mask = (block_indices == b)
@@ -648,6 +887,49 @@ def build_canonical_bind_pose(anim_root: str) -> CanonicalBindPose:
     )
 
 
+def save_bind_pose_cache(cache_path: str, bind: CanonicalBindPose) -> None:
+    """Persist canonical Skyrim bind pose parameters under <out_dir>/animations/bind_pose_cache.json
+    so future incremental Skyrim pack installs work even after clearing the download cache."""
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(cache_path)), exist_ok=True)
+        payload = {
+            "version": OANIM_VERSION,
+            "skyPelvisHeight": float(bind.sky_pelvis_height_m),
+            "bindQuat": {str(k): [float(x) for x in v] for k, v in sorted(bind.bind_quat_by_slot.items())},
+            "bindInvQuat": {str(k): [float(x) for x in v] for k, v in sorted(bind.bind_inv_quat_by_slot.items())},
+        }
+        tmp = cache_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(payload, f, separators=(",", ":"))
+        os.replace(tmp, cache_path)
+    except OSError:
+        pass
+
+
+def load_bind_pose_cache(cache_path: str) -> Optional[CanonicalBindPose]:
+    """Load cached CanonicalBindPose if valid; returns None if missing or incompatible."""
+    if not cache_path or not os.path.isfile(cache_path):
+        return None
+    try:
+        with open(cache_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if data.get("version") != OANIM_VERSION:
+            return None
+        bq = {int(k): np.asarray(v, dtype=np.float64) for k, v in data["bindQuat"].items()}
+        biq = {int(k): np.asarray(v, dtype=np.float64) for k, v in data["bindInvQuat"].items()}
+        if len(bq) < 52 or len(biq) < 52:
+            return None
+        return CanonicalBindPose(
+            sky_pelvis_height_m=float(data["skyPelvisHeight"]),
+            bind_quat_by_slot=bq,
+            bind_inv_quat_by_slot=biq,
+            source_standing_file=cache_path,
+            source_242_file=cache_path,
+        )
+    except Exception:
+        return None
+
+
 def verify_vectorized_bspline(anim_root: str) -> None:
     """Assert vectorized B-spline evaluation matches scalar inspect_hkx to < 1e-11."""
     test_path = glob.glob(os.path.join(anim_root, "**", "OStim1PStandingF_0.hkx"), recursive=True)[0]
@@ -779,6 +1061,7 @@ def resolve_fk_and_slots(
             if nm and nm not in name_to_idx:
                 name_to_idx[nm] = idx
     has_names = bool(name_to_idx)
+    all_tracks_named = (n_tracks > 0 and len(name_to_idx) == n_tracks)
 
     key_to_track: Dict[str, int] = {}
 
@@ -791,7 +1074,7 @@ def resolve_fk_and_slots(
                 if c in name_to_idx:
                     tidx = name_to_idx[c]
                     break
-        if tidx is None and def_idx < n_tracks:
+        if tidx is None and not all_tracks_named and def_idx < n_tracks:
             tidx = def_idx
         if tidx is not None:
             key_to_track[key] = tidx
@@ -807,7 +1090,7 @@ def resolve_fk_and_slots(
                 if c in name_to_idx:
                     tidx = name_to_idx[c]
                     break
-        if tidx is None and def_idx < n_tracks:
+        if tidx is None and not all_tracks_named and def_idx < n_tracks:
             tidx = def_idx
         if tidx is not None:
             key_to_track[sname] = tidx
@@ -856,6 +1139,10 @@ def resolve_fk_and_slots(
         parents_by_track[tidx] = key_to_track[par_key] if par_key is not None else None
 
     topo_order = _build_topo_order(parents_by_track)
+    if "PELVIS" not in key_to_track:
+        raise ValueError(
+            f"Missing required core bone 'PELVIS' (srcTracks={n_tracks}, named={len(name_to_idx)})"
+        )
     pelvis_track = key_to_track["PELVIS"]
     return slot_tracks, parents_by_track, topo_order, pelvis_track
 
@@ -874,8 +1161,31 @@ def convert_single_hkx(
 ) -> Dict:
     """Convert one .hkx file to .oanim v2 binary format and return manifest metadata."""
     info = ih.parse_hkx(hkx_path)
+    if info.anim_class not in ("hkaSplineCompressedAnimation", "hkaInterleavedUncompressedAnimation"):
+        raise ValueError(
+            f"Unsupported animation class/type in {hkx_path}: "
+            f"class={info.anim_class!r}, type={info.anim_type}, classes={info.instantiated_classes[:5]}"
+        )
     slot_tracks, parents_by_track, topo_order, pelvis_track = resolve_fk_and_slots(info)
-    num_bones = len(slot_tracks)
+    resolved_by_slot: Dict[int, int] = dict(slot_tracks)
+
+    # Require all 22 core body slots (0..21) for human character animations
+    missing_core = [sid for sid in range(22) if sid not in resolved_by_slot]
+    if missing_core:
+        raise ValueError(
+            f"Missing {len(missing_core)} core body bone slot(s) {missing_core[:6]} "
+            f"(srcTracks={info.num_transform_tracks})"
+        )
+
+    # Pad missing finger slots (22..51) with identity delta quaternions (0, 0, 0, 1)
+    # so fingerless 22-bone human HKX clips emit valid 52-bone (or 56-bone XPMSSE) .oanim v2.
+    output_slots: List[Tuple[int, Optional[int]]] = [
+        (sid, resolved_by_slot.get(sid)) for sid in range(52)
+    ]
+    if all(sid in resolved_by_slot for sid in (52, 53, 54, 55)):
+        for sid in (52, 53, 54, 55):
+            output_slots.append((sid, resolved_by_slot[sid]))
+    num_bones = len(output_slots)
 
     # Uniform target bake timestamps at 30 FPS preserving exact last frame at duration
     duration = float(info.duration)
@@ -887,7 +1197,7 @@ def convert_single_hkx(
         num_frames = num_intervals + 1
         sample_times = np.linspace(0.0, duration, num_frames, dtype=np.float64)
 
-    # Vectorized spline sampling + dynamic FK
+    # Vectorized spline/interleaved sampling + dynamic FK
     local_pos, local_rot = sample_tracks_batch(info, sample_times, topo_order)
     world_pos, world_rot = run_fk_batch(local_pos, local_rot, topo_order, parents_by_track)
 
@@ -900,116 +1210,46 @@ def convert_single_hkx(
     root_rot_delta = pelvis_delta.astype(np.float32)
 
     # Spine0 relative to pelvis (meters, character space): both are children of COM and slide against each other
-    spine0_track = dict(slot_tracks)[1]
+    spine0_track = resolved_by_slot[1]
     spine0_off = ((world_pos[spine0_track] - world_pos[pelvis_track]) * SKYRIM_TO_METERS).astype(np.float32)
 
     # Quantized int16 bone deltas (F, num_bones, 4)
     q_deltas_i16 = np.empty((num_frames, num_bones, 4), dtype=np.int16)
-    for bi, (sid, tid) in enumerate(slot_tracks):
-        qd = qnorm_batch(qmul_batch(world_rot[tid], bind_inv_by_slot[sid][None, :]))
-        qd = enforce_hemisphere_continuity(qd)
-        q_deltas_i16[:, bi, :] = np.clip(np.rint(qd * 32767.0), -32767, 32767).astype(np.int16)
+    for bi, (sid, tid) in enumerate(output_slots):
+        if tid is None:
+            q_deltas_i16[:, bi, :] = (0, 0, 0, 32767)
+        else:
+            qd = qnorm_batch(qmul_batch(world_rot[tid], bind_inv_by_slot[sid][None, :]))
+            qd = enforce_hemisphere_continuity(qd)
+            q_deltas_i16[:, bi, :] = np.clip(np.rint(qd * 32767.0), -32767, 32767).astype(np.int16)
 
     if not (np.all(np.isfinite(root_pos)) and np.all(np.isfinite(root_rot_delta))
             and np.all(np.isfinite(spine0_off))):
         raise ValueError(f"Non-finite root transform in {hkx_path}")
 
-    # Merge embedded HKX annotations + injected JSON annotations (deduplicated)
-    seen_anns: Set[Tuple[int, str]] = set()
-    anns: List[Tuple[float, bytes]] = []
-
-    def add_ann(atime: float, atext: str) -> None:
-        atext = atext.strip()
-        if not atext:
-            return
-        dedup_key = (int(round(atime * 1000.0)), atext.lower())
-        if dedup_key in seen_anns:
-            return
-        seen_anns.add(dedup_key)
-        txt_bytes = atext.encode("utf-8")
-        if len(txt_bytes) > 65535:
-            txt_bytes = txt_bytes[:65535]
-        anns.append((float(atime), txt_bytes))
-
+    # Merge embedded HKX annotations + injected JSON annotations
+    all_anns: List[Tuple[float, str]] = []
     for _, _, atime, atext in info.annotations:
         if atext:
-            add_ann(float(atime), atext)
+            all_anns.append((float(atime), atext))
     for atime, atext in extra_annotations:
         if atext:
-            add_ann(float(atime), atext)
+            all_anns.append((float(atime), atext))
 
-    anns.sort(key=lambda x: x[0])
-    if len(anns) > 65535:
-        anns = anns[:65535]
-    num_annotations = len(anns)
-
-    flags = OANIM_FLAG_HAS_ROOT_POS | (OANIM_FLAG_LOOPING if is_looping else 0)
-
-    # 1. OAnimHeader (48 bytes)
-    header = struct.pack(
-        "<4sIIffIHHf4I",
-        OANIM_MAGIC,
-        OANIM_VERSION,
-        flags,
-        duration,
-        OANIM_TARGET_FPS,
-        num_frames,
-        num_bones,
-        num_annotations,
-        float(sky_pelvis_height_m),
-        0, 0, 0, 0,
+    return ow.write_oanim_v2(
+        out_oanim_path,
+        root_pos=root_pos,
+        root_rot_delta=root_rot_delta,
+        spine0_off=spine0_off,
+        q_deltas=q_deltas_i16,
+        slot_ids=[sid for sid, _ in output_slots],
+        duration=duration,
+        fps=OANIM_TARGET_FPS,
+        is_looping=is_looping,
+        sky_pelvis_height_m=float(sky_pelvis_height_m),
+        annotations=all_anns,
+        src_tracks=info.num_transform_tracks,
     )
-    assert len(header) == 48
-
-    # 2. Bone Slot Table
-    slot_table = struct.pack(f"<{num_bones}I", *(sid for sid, _ in slot_tracks))
-
-    # 3. Tightly packed frame data
-    frame_dtype = np.dtype(
-        [
-            ("rootPos", "<f4", (3,)),
-            ("rootRotDelta", "<f4", (4,)),
-            ("spine0Off", "<f4", (3,)),
-            ("qDelta", "<i2", (num_bones, 4)),
-        ]
-    )
-    frames_arr = np.empty(num_frames, dtype=frame_dtype)
-    frames_arr["rootPos"] = root_pos
-    frames_arr["rootRotDelta"] = root_rot_delta
-    frames_arr["spine0Off"] = spine0_off
-    frames_arr["qDelta"] = q_deltas_i16
-    frames_bytes = frames_arr.tobytes()
-
-    expected_frame_bytes = num_frames * (12 + 16 + 12 + num_bones * 8)
-    assert len(frames_bytes) == expected_frame_bytes
-
-    # 4. Annotations
-    ann_chunks = []
-    for atime, txt_bytes in anns:
-        ann_chunks.append(struct.pack("<fH", atime, len(txt_bytes)))
-        ann_chunks.append(txt_bytes)
-    ann_bytes = b"".join(ann_chunks)
-
-    os.makedirs(os.path.dirname(out_oanim_path), exist_ok=True)
-    with open(out_oanim_path, "wb") as f:
-        f.write(header)
-        f.write(slot_table)
-        f.write(frames_bytes)
-        f.write(ann_bytes)
-
-    total_bytes = len(header) + len(slot_table) + len(frames_bytes) + len(ann_bytes)
-    return {
-        "duration": round(duration, 6),
-        "fps": OANIM_TARGET_FPS,
-        "frames": num_frames,
-        "numFrames": num_frames,
-        "numBones": num_bones,
-        "flags": flags,
-        "looping": is_looping,
-        "srcTracks": info.num_transform_tracks,
-        "annotations": [{"time": round(t, 4), "text": b.decode("utf-8")} for t, b in anns],
-        "bytes": total_bytes,
-    }
 
 
 def _worker_convert(args: Tuple) -> Tuple[str, Optional[Dict], Optional[str]]:
@@ -1029,35 +1269,7 @@ def _worker_convert(args: Tuple) -> Tuple[str, Optional[Dict], Optional[str]]:
 
 def verify_oanim_file(path: str) -> Tuple[int, int, int, float]:
     """Read back a written .oanim file byte-for-byte and verify exact structural integrity."""
-    with open(path, "rb") as f:
-        data = f.read()
-    if len(data) < 48:
-        raise ValueError(f"{path}: truncated header ({len(data)} bytes)")
-    magic, ver, flags, dur, fps, nframes, nbones, nann, pelv_h, r0, r1, r2, r3 = struct.unpack_from(
-        "<4sIIffIHHf4I", data, 0
-    )
-    assert magic == OANIM_MAGIC, f"Bad magic {magic!r}"
-    assert ver == OANIM_VERSION, f"Bad version {ver}"
-    assert nframes >= 1, f"Bad numFrames {nframes}"
-    assert nbones in (52, 56), f"Unexpected numBones {nbones}"
-    assert (r0, r1, r2, r3) == (0, 0, 0, 0), "Non-zero reserved fields"
-
-    off = 48
-    slots = struct.unpack_from(f"<{nbones}I", data, off)
-    off += nbones * 4
-    assert slots[0] == 0, "Slot 0 must be PELVIS"
-
-    frame_stride = 12 + 16 + 12 + nbones * 8
-    off += nframes * frame_stride
-    assert off <= len(data), f"{path}: truncated frame data"
-
-    for _ in range(nann):
-        _, tlen = struct.unpack_from("<fH", data, off)
-        off += 6
-        _ = data[off:off + tlen].decode("utf-8")
-        off += tlen
-    assert off == len(data), f"{path}: trailing bytes ({len(data) - off})"
-    return nframes, nbones, nann, dur
+    return ow.verify_oanim_file(path)
 
 
 def _worker_verify_batch(paths: List[str]) -> Tuple[int, Optional[str]]:
@@ -1278,9 +1490,20 @@ def discover_all_pack_sources(
             return
         hkx_files: List[str] = []
         for dirpath, dirnames, filenames in os.walk(hkx_root):
-            dirnames[:] = [d for d in sorted(dirnames) if not excl(os.path.join(dirpath, d))]
+            dirnames[:] = [
+                d for d in sorted(dirnames)
+                if not excl(os.path.join(dirpath, d))
+                and not _is_non_character_actor_path(
+                    [p.lower() for p in re.split(r"[\\/]+", os.path.join(dirpath, d)) if p]
+                )
+            ]
+            dp_parts_low = [p.lower() for p in re.split(r"[\\/]+", dirpath) if p]
+            if _is_non_character_actor_path(dp_parts_low):
+                continue
             for fn in sorted(filenames):
                 if fn.lower().endswith(".hkx"):
+                    if _is_non_animation_hkx_filename(fn):
+                        continue
                     fp = os.path.join(dirpath, fn)
                     if not excl(fp):
                         hkx_files.append(fp)
@@ -1348,25 +1571,28 @@ def discover_all_pack_sources(
     # =========================================================================
     # PACK 1: Base OStimNG -> modpack = "OStim"
     # =========================================================================
-    if pack_enabled("OStim"):
-        base_anim_root = os.path.join(ref_data, "meshes", "actors", "character", "animations", "OStim")
-        lm, pm, al = add_animlists_under(base_anim_root)
-        register_standard_hkx_tree("OStim", base_anim_root, base_anim_root, lm, pm)
-        for ev, tgt, lp in al:
-            all_aliases.append((ev, tgt, "OStim", lp))
+    if ref_data and os.path.isdir(ref_data):
+        if pack_enabled("OStim"):
+            base_anim_root = os.path.join(ref_data, "meshes", "actors", "character", "animations", "OStim")
+            lm, pm, al = add_animlists_under(base_anim_root)
+            register_standard_hkx_tree("OStim", base_anim_root, base_anim_root, lm, pm)
+            for ev, tgt, lp in al:
+                all_aliases.append((ev, tgt, "OStim", lp))
 
-        base_scenes_dir = os.path.join(ref_data, "SKSE", "Plugins", "OStim", "scenes")
-        scene_sources.extend(collect_scenes_from_dir("OStim", base_scenes_dir))
-    # Core OStim icons, sounds, metadata & translations are always included
-    # OStimNG splits the logo and menu symbols from the rest on case-sensitive filesystems.
-    interface = os.path.join(ref_data, "Interface")
-    if os.path.isdir(interface):
-        for name in sorted(os.listdir(interface)):
-            if name.lower() == "ostim":
-                icon_roots.append(("OStim", os.path.join(interface, name)))
-    sound_roots.append(("OStim", os.path.join(ref_data, "Sound", "fx", "OStim")))
-    ostim_data_roots.append(("OStim", os.path.join(ref_data, "SKSE", "Plugins", "OStim")))
-    tr_roots.append(("OStim", os.path.join(ref_data, "Interface", "translations")))
+            base_scenes_dir = os.path.join(ref_data, "SKSE", "Plugins", "OStim", "scenes")
+            scene_sources.extend(collect_scenes_from_dir("OStim", base_scenes_dir))
+        # Core OStim icons, sounds, metadata & translations are included when base OStim is enabled
+        # (or when running a full conversion where enabled_packs is None).
+        if pack_enabled("OStim"):
+            # OStimNG splits the logo and menu symbols from the rest on case-sensitive filesystems.
+            interface = os.path.join(ref_data, "Interface")
+            if os.path.isdir(interface):
+                for name in sorted(os.listdir(interface)):
+                    if name.lower() == "ostim":
+                        icon_roots.append(("OStim", os.path.join(interface, name)))
+            sound_roots.append(("OStim", os.path.join(ref_data, "Sound", "fx", "OStim")))
+            ostim_data_roots.append(("OStim", os.path.join(ref_data, "SKSE", "Plugins", "OStim")))
+            tr_roots.append(("OStim", os.path.join(ref_data, "Interface", "translations")))
 
     if not packs_dir or not os.path.isdir(packs_dir):
         return (
@@ -1390,6 +1616,11 @@ def discover_all_pack_sources(
         groot = os.path.join(packs_dir, folder)
         if not os.path.isdir(groot):
             continue
+        try:
+            import bsa_extract  # type: ignore
+            bsa_extract.ensure_bsas_extracted(groot)
+        except Exception:
+            pass
         layout = scan_generic_pack_layout(groot)
         gexcl = make_generic_excluder(groot)
         for dp, dns, fns in os.walk(groot):             # timed annotations shipped anywhere inside the pack
@@ -1398,6 +1629,7 @@ def discover_all_pack_sources(
                 if fn.lower().startswith("annotations") and fn.lower().endswith(".json"):
                     for k, v in load_timed_annotations_json(os.path.join(dp, fn)).items():
                         g_anns[k].extend(v)
+        pack_alias_map: Dict[str, str] = {}
         for md in layout["meshes"]:
             lm, pm, al = add_animlists_under(md, gexcl)
             g_loop.update(lm)
@@ -1408,6 +1640,8 @@ def discover_all_pack_sources(
             for ev, tgt, lp in al:
                 all_aliases.append((ev, tgt, pack_label, lp))
                 g_aliases.append((ev, tgt, pack_label, lp))
+                pack_alias_map[ev] = tgt
+        pack_ostim_scenes = 0
         for od in layout["ostim"]:
             found = collect_scenes_from_dir(pack_label, os.path.join(od, "scenes"), excl=gexcl)
             for mod_name in sorted(os.listdir(od)):
@@ -1416,7 +1650,24 @@ def discover_all_pack_sources(
                     found.extend(collect_scenes_from_dir(pack_label, mod_scenes, prefix_sub=mod_name, excl=gexcl))
             scene_sources.extend(found)
             g_scenes.extend(found)
+            pack_ostim_scenes += len(found)
             ostim_data_roots.append((pack_label, od))
+        # SLAL / SexLab pack support: synthesize OStim scenes from SLAnims/json/*.json
+        if pack_ostim_scenes == 0:
+            try:
+                import convert_slal  # type: ignore
+                slal_scenes, slal_aliases = convert_slal.build_slal_scenes(
+                    pack_label, groot, set(clips.keys()), alias_map=pack_alias_map, excl=gexcl
+                )
+                for sid, src_jf, rel_sub, sdata in slal_scenes:
+                    ss = SceneSource(sid, pack_label, src_jf, rel_sub, sdata)
+                    scene_sources.append(ss)
+                    g_scenes.append(ss)
+                for ev, tgt, pl, lp in slal_aliases:
+                    all_aliases.append((ev, tgt, pl, lp))
+                    g_aliases.append((ev, tgt, pl, lp))
+            except Exception:
+                pass
         icon_roots.extend((pack_label, d) for d in layout["icons"])
         sound_roots.extend((pack_label, d) for d in layout["sounds"])
         tr_roots.extend((pack_label, d) for d in layout["translations"])
@@ -1525,6 +1776,10 @@ def process_and_write_scenes(
     scene_sources: List[SceneSource],
     out_dir: str,
     available_anims: Set[str],
+    *,
+    incremental: bool = False,
+    replace_packs: Optional[Set[str]] = None,
+    preserve_packs: Optional[Set[str]] = None,
 ) -> Tuple[Dict[str, Dict], List[Dict], int, int]:
     """
     1. Deduplicate & merge shared manualHubs/tt_*.json hubs across packs.
@@ -1535,8 +1790,40 @@ def process_and_write_scenes(
     5. Prune dead destinations pointing to missing/uninstalled scenes.
     6. Write cleanly to dist/OStimGTA/data/scenes/<PackName>/<subpath>.json.
 
+    When incremental=True, ONLY pack folders in replace_packs are cleared/rewritten;
+    all other existing pack folders under data/scenes/ are preserved intact (their scene IDs
+    remain valid navigation targets, and existing shared tt_* hubs are merged in place).
+    When incremental=False and preserve_packs is non-empty, folders in preserve_packs are
+    kept intact while all other pack folders are rebuilt from scratch.
+
     Returns: (pack_stats, skipped_scenes_list, merged_hub_count, materialized_origin_edges)
     """
+    scenes_out_root = os.path.join(out_dir, "data", "scenes")
+    replace_low = {str(p).strip().lower() for p in (replace_packs or set()) if str(p).strip()}
+    preserve_low = {str(p).strip().lower() for p in (preserve_packs or set()) if str(p).strip()}
+
+    # Scan preserved pack folders BEFORE clearing replaced packs so dead-destination pruning
+    # and shared tt_* hub merging remain aware of every already-installed scene.
+    preserved_scene_ids: Set[str] = set()
+    preserved_hub_paths: Dict[str, str] = {}
+    if (incremental or preserve_low) and os.path.isdir(scenes_out_root):
+        for entry in sorted(os.listdir(scenes_out_root)):
+            full_entry = os.path.join(scenes_out_root, entry)
+            if not os.path.isdir(full_entry):
+                continue
+            elow = entry.lower()
+            is_kept = (elow not in replace_low) if incremental else (elow in preserve_low)
+            if not is_kept:
+                continue
+            for dp, _dns, fns in os.walk(full_entry):
+                for fn in fns:
+                    if not fn.lower().endswith(".json"):
+                        continue
+                    stem = os.path.splitext(fn)[0].lower()
+                    preserved_scene_ids.add(stem)
+                    if stem.startswith("tt_") and stem not in preserved_hub_paths:
+                        preserved_hub_paths[stem] = os.path.join(dp, fn)
+
     # Step A: Deduplicate scenes (merging navigations on tt_*.json hubs)
     merged_scenes: Dict[str, SceneSource] = {}
     tt_merge_count = 0
@@ -1685,7 +1972,8 @@ def process_and_write_scenes(
                 materialized_edges += 1
 
     # Step D: Prune dead navigation destinations pointing to excluded/missing scenes
-    playable_ids = set(playable.keys())
+    #         (keep edges pointing to preserved already-installed scenes!)
+    playable_ids = set(playable.keys()) | preserved_scene_ids
     for sid, ss in playable.items():
         d = ss.data
         navs = d.get("navigations")
@@ -1700,11 +1988,23 @@ def process_and_write_scenes(
                 clean_navs.append(nv)
             d["navigations"] = clean_navs
 
-    # Step E: Clear dist/OStimGTA/data/scenes and write normalized scenes under <PackName>/...
-    scenes_out_root = os.path.join(out_dir, "data", "scenes")
-    if os.path.isdir(scenes_out_root):
-        shutil.rmtree(scenes_out_root)
-    os.makedirs(scenes_out_root, exist_ok=True)
+    # Step E: Clear target pack folder(s) under data/scenes and write normalized scenes
+    if incremental:
+        os.makedirs(scenes_out_root, exist_ok=True)
+        for entry in list(os.listdir(scenes_out_root)):
+            full_entry = os.path.join(scenes_out_root, entry)
+            if os.path.isdir(full_entry) and entry.lower() in replace_low:
+                shutil.rmtree(full_entry, ignore_errors=True)
+    elif preserve_low:
+        os.makedirs(scenes_out_root, exist_ok=True)
+        for entry in list(os.listdir(scenes_out_root)):
+            full_entry = os.path.join(scenes_out_root, entry)
+            if os.path.isdir(full_entry) and entry.lower() not in preserve_low:
+                shutil.rmtree(full_entry, ignore_errors=True)
+    else:
+        if os.path.isdir(scenes_out_root):
+            shutil.rmtree(scenes_out_root)
+        os.makedirs(scenes_out_root, exist_ok=True)
 
     pack_stats: Dict[str, Dict] = {}
     used_out_paths: Set[str] = set()
@@ -1736,6 +2036,37 @@ def process_and_write_scenes(
             st["transitions"] += 1
         if sid.startswith("tt_") or d.get("noRandomSelection"):
             st["hubs"] += 1
+
+        # If this shared tt_* hub already exists in a preserved pack on disk, merge new edges in place
+        # rather than duplicating the hub or dropping previously installed packs' links.
+        existing_hub_path = preserved_hub_paths.get(sid) if sid.startswith("tt_") else None
+        if existing_hub_path and os.path.isfile(existing_hub_path):
+            try:
+                with open(existing_hub_path, "r", encoding="utf-8-sig") as ef:
+                    ex_data = json.load(ef)
+                if isinstance(ex_data, dict):
+                    ex_navs = ex_data.setdefault("navigations", [])
+                    seen_keys = {_nav_dedup_key(n) for n in ex_navs if isinstance(n, dict)}
+                    for nv in d.get("navigations", []):
+                        if not isinstance(nv, dict):
+                            continue
+                        k = _nav_dedup_key(nv)
+                        if k not in seen_keys:
+                            seen_keys.add(k)
+                            ex_navs.append(dict(nv))
+                    ex_tags = ex_data.setdefault("tags", [])
+                    ex_tag_low = {str(t).lower() for t in ex_tags}
+                    for t in d.get("tags", []):
+                        if str(t).lower() not in ex_tag_low:
+                            ex_tag_low.add(str(t).lower())
+                            ex_tags.append(t)
+                    with open(existing_hub_path, "w", encoding="utf-8", newline="\n") as ef:
+                        ef.write(json.dumps(ex_data, ensure_ascii=False, indent=2))
+                    st["bytes"] += os.path.getsize(existing_hub_path)
+                    tt_merge_count += 1
+                    continue
+            except Exception:
+                pass
 
         out_path = os.path.join(scenes_out_root, pack, ss.rel_subpath.replace("/", os.sep))
         out_low = out_path.lower()
@@ -1798,7 +2129,19 @@ def convert_dds_icons_multi(
                 if w > max_size or h > max_size:
                     rgba.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
                     resized += 1
-                rgba.save(dst_path, format="PNG", optimize=True)
+                for _attempt in range(5):
+                    try:
+                        if os.path.exists(dst_path):
+                            try:
+                                os.chmod(dst_path, 0o666)
+                            except OSError:
+                                pass
+                        rgba.save(dst_path, format="PNG", optimize=True)
+                        break
+                    except PermissionError:
+                        if _attempt == 4:
+                            raise
+                        time.sleep(0.15 * (_attempt + 1))
                 total_bytes += os.path.getsize(dst_path)
                 converted += 1
 
@@ -1903,10 +2246,25 @@ def copy_translations_multi(tr_roots: List[Tuple[str, str]], out_dir: str) -> Tu
     return copied, total_bytes
 
 
-def verify_scene_animation_coverage(data_dir: str, manifest_anims: Dict[str, Dict]) -> Tuple[int, List[str]]:
-    """Verify EVERY speed & actor animation referenced in emitted scene JSONs exists in manifest."""
+def verify_scene_animation_coverage(
+    data_dir: str,
+    manifest_anims: Dict[str, Dict],
+    only_packs: Optional[Iterable[str]] = None,
+) -> Tuple[int, List[str]]:
+    """Verify EVERY speed & actor animation referenced in emitted scene JSONs exists in manifest.
+    If only_packs is provided, restricts verification to those pack subdirectories under data/scenes/."""
     scenes_dir = os.path.join(data_dir, "scenes")
-    scene_files = sorted(glob.glob(os.path.join(scenes_dir, "**", "*.json"), recursive=True))
+    if only_packs is not None:
+        wanted_low = {str(p).strip().lower() for p in only_packs if str(p).strip()}
+        scene_files = []
+        if os.path.isdir(scenes_dir):
+            for entry in sorted(os.listdir(scenes_dir)):
+                if entry.lower() in wanted_low:
+                    sub = os.path.join(scenes_dir, entry)
+                    if os.path.isdir(sub):
+                        scene_files.extend(sorted(glob.glob(os.path.join(sub, "**", "*.json"), recursive=True)))
+    else:
+        scene_files = sorted(glob.glob(os.path.join(scenes_dir, "**", "*.json"), recursive=True))
     available = set(manifest_anims.keys())
     checked_refs = 0
     missing: List[str] = []
@@ -1925,6 +2283,124 @@ def verify_scene_animation_coverage(data_dir: str, manifest_anims: Dict[str, Dic
     return checked_refs, missing
 
 
+def count_installed_scene_files(out_dir: str) -> int:
+    """Count total scene JSON files currently installed under <out_dir>/data/scenes/."""
+    scenes_dir = os.path.join(out_dir, "data", "scenes")
+    if not os.path.isdir(scenes_dir):
+        return 0
+    total = 0
+    for _dp, _dns, fns in os.walk(scenes_dir):
+        for fn in fns:
+            if fn.lower().endswith(".json"):
+                total += 1
+    return total
+
+
+def run_external_packs_incremental(
+    out_dir: str,
+    pack_sources: Sequence[Tuple[str, str]],
+    progress_cb: Optional[Callable[[str, int, int, str], None]] = None,
+    log_cb: Optional[Callable[[str], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> Dict:
+    """Incrementally convert ONLY newly added/updated Sims 4 WW (.package) or Virt-A-Mate (.var/.bvh)
+    packs directly into an already-installed <out_dir>, without downloading or touching any other packs."""
+    def log(msg: str = "") -> None:
+        if log_cb is not None:
+            log_cb(msg)
+        else:
+            print(msg, flush=True)
+
+    def prog(stage: str, current: int, total: int, message: str) -> None:
+        if progress_cb is not None:
+            progress_cb(stage, current, total, message)
+
+    t_start = time.perf_counter()
+    out_dir_abs = os.path.abspath(out_dir)
+    scenes_root = os.path.join(out_dir_abs, "data", "scenes")
+    pack_labels = [lbl for lbl, _ in pack_sources]
+    added_scenes = 0
+    added_clips = 0
+
+    log("=== OStimGTA Incremental External Pack Conversion (Sims 4 WW / VaM) ===")
+    log(f"Output Dir: {out_dir_abs}")
+    log(f"Packs:      {', '.join(pack_labels)} (existing packs preserved untouched)\n")
+
+    for idx, (pack_label, src_path) in enumerate(pack_sources):
+        _check_cancel(cancel_event)
+        ww_files, vam_files = scan_external_pack_files(src_path)
+        if not ww_files and not vam_files:
+            log(f"[WARN] Pack '{pack_label}': no Sims 4 WW or VaM files found at {src_path}")
+            continue
+
+        # Clear ONLY this pack's own scene folder if re-importing/updating it
+        pack_scene_dir = os.path.join(scenes_root, pack_label)
+        if os.path.isdir(pack_scene_dir):
+            shutil.rmtree(pack_scene_dir, ignore_errors=True)
+
+        if ww_files:
+            import convert_sims4_ww as s4ww
+            prog("ext_packs", idx, max(1, len(pack_sources)), f"Converting Sims 4 WW pack '{pack_label}'...")
+            log(f"[WW] Converting Sims 4 WickedWhims pack '{pack_label}' ({len(ww_files)} .package file(s))...")
+            ww_res = s4ww.convert_ww_packages(
+                ww_files,
+                out_dir_abs,
+                pack_name=pack_label,
+                link_to_hubs=True,
+                bake_contacts_after=False,
+                log_cb=log,
+                progress_cb=lambda cur, tot, msg: prog("ext_packs", cur, tot, msg),
+                cancel_event=cancel_event,
+            )
+            added_scenes += int(ww_res.get("scenes_written", 0))
+            added_clips += int(ww_res.get("clips_written", 0))
+
+        if vam_files:
+            _check_cancel(cancel_event)
+            import convert_vam as cvam
+            prog("ext_packs", idx, max(1, len(pack_sources)), f"Converting Virt-A-Mate pack '{pack_label}'...")
+            log(f"[VaM] Converting Virt-A-Mate pack '{pack_label}' ({len(vam_files)} file(s))...")
+            vam_res = cvam.convert_vam_inputs(
+                vam_files,
+                out_dir_abs,
+                pack_name=pack_label,
+                link_to_hubs=True,
+                bake_contacts_after=False,
+                log_cb=log,
+            )
+            added_scenes += int(vam_res.get("scenes_written", 0))
+            added_clips += int(vam_res.get("clips_written", 0))
+
+    # Cross-check newly added packs against merged manifest.json
+    _check_cancel(cancel_event)
+    prog("crosscheck", 0, 1, "Cross-checking newly added scenes...")
+    manifest_path = os.path.join(out_dir_abs, "animations", "manifest.json")
+    manifest_anims: Dict[str, Dict] = {}
+    if os.path.isfile(manifest_path):
+        with open(manifest_path, "r", encoding="utf-8") as mf:
+            manifest_anims = json.load(mf).get("animations", {})
+    checked_refs, missing_refs = verify_scene_animation_coverage(
+        os.path.join(out_dir_abs, "data"), manifest_anims, only_packs=pack_labels
+    )
+    log(f"[Check] Verified {checked_refs:,} scene animation refs in {', '.join(pack_labels)} | Missing: {len(missing_refs)}")
+    if missing_refs:
+        for m in missing_refs[:15]:
+            log(f"        MISSING: {m}")
+        raise RuntimeError(f"Scene animation coverage check failed: {len(missing_refs)} missing ref(s)")
+
+    total_playable = count_installed_scene_files(out_dir_abs)
+    elapsed = time.perf_counter() - t_start
+    log(f"\n=== INCREMENTAL DONE in {elapsed:.1f}s (+{added_scenes:,} scenes, +{added_clips:,} clips; total installed scenes: {total_playable:,}) ===")
+    prog("done", 1, 1, f"Done in {elapsed:.1f}s ({total_playable:,} scenes)")
+    return {
+        "elapsed": elapsed,
+        "total_playable": total_playable,
+        "added_scenes": added_scenes,
+        "added_clips": added_clips,
+        "incremental": True,
+    }
+
+
 def _hash_extra_anns(extra_anns: Sequence[Tuple[float, str]]) -> str:
     if not extra_anns:
         return ""
@@ -1938,13 +2414,28 @@ def _hash_extra_anns(extra_anns: Sequence[Tuple[float, str]]) -> str:
 # Main Pipeline Orchestrator (Programmatic API + CLI)
 # ---------------------------------------------------------------------------
 
+def _categorize_hkx_error(err_msg: str) -> str:
+    low = err_msg.lower()
+    if "unsupported havok" in low:
+        return "unsupported_hkx_format"
+    if "unrecognized hkx magic" in low:
+        return "unrecognized_magic"
+    if "unsupported animation class" in low or "empty interleaved" in low:
+        return "non_animation_or_unsupported_type"
+    if "missing required core bone" in low or "core body bone slot" in low:
+        return "non_human_or_missing_bones"
+    if "byte mismatch" in low:
+        return "corrupt_spline_block"
+    return "other_decode_error"
+
+
 def _check_cancel(cancel_event: Optional[threading.Event]) -> None:
     if cancel_event is not None and cancel_event.is_set():
         raise ConversionCancelled("Conversion cancelled by user")
 
 
 def run_conversion(
-    ref_data: str,
+    ref_data: Optional[str],
     packs_dir: Optional[str],
     out_dir: str,
     enabled_packs: Optional[Iterable[str]] = None,
@@ -1954,12 +2445,16 @@ def run_conversion(
     force: bool = False,
     skip_anims: bool = False,
     cancel_event: Optional[threading.Event] = None,
+    incremental: bool = False,
+    preserve_packs: Optional[Iterable[str]] = None,
+    direct_external_files: Optional[Dict[str, str]] = None,
 ) -> Dict:
     """
     Programmatic entry point for converting OStimNG + selected addon packs to OStimGTA.
 
     Args:
-        ref_data: Path to OStimNG/data (base OStimNG).
+        ref_data: Path to OStimNG/data (base OStimNG), or None when incremental=True
+                  and bind_pose_cache.json already exists in <out_dir>/animations/.
         packs_dir: Path to directory containing unpacked addon packs (or None).
         out_dir: Output directory (e.g., <mods>/OStimGTA).
         enabled_packs: Optional iterable/set of pack names (e.g. {"OStim", "OARE"}).
@@ -1970,6 +2465,15 @@ def run_conversion(
         force: Ignore incremental manifest cache and re-convert all clips.
         skip_anims: Skip .hkx -> .oanim conversion and reuse existing manifest.
         cancel_event: Optional threading.Event for safe cancellation.
+        incremental: Additive mode — preserve already-installed packs (their .oanim files,
+                     manifest entries, and data/scenes/<pack> folders) and only replace
+                     the packs in enabled_packs.
+        preserve_packs: Optional pack names whose existing .oanim files, manifest entries,
+                        and data/scenes/<pack> folders must be kept untouched even when
+                        incremental=False (e.g. full reconvert when a local source archive
+                        was deleted by the user).
+        direct_external_files: Optional {pack_label: direct_file_path} map for single-file
+                               Sims 4 WW / VaM packs read directly without copying to cache.
 
     Returns:
         Summary dict with stats (total_playable, pack_stats, verified_files, elapsed, ...).
@@ -1985,41 +2489,64 @@ def run_conversion(
             progress_cb(stage, current, total, message)
 
     t_start = time.perf_counter()
-    ref_data_abs = os.path.abspath(ref_data)
+    ref_data_abs = os.path.abspath(ref_data) if (ref_data and os.path.isdir(ref_data)) else None
     packs_dir_abs = os.path.abspath(packs_dir) if packs_dir and os.path.isdir(packs_dir) else None
     out_dir_abs = os.path.abspath(out_dir)
     n_workers = max(1, int(workers if workers is not None else (os.cpu_count() or 4)))
 
-    base_anim_root = os.path.join(ref_data_abs, "meshes", "actors", "character", "animations", "OStim")
+    base_anim_root = (
+        os.path.join(ref_data_abs, "meshes", "actors", "character", "animations", "OStim")
+        if ref_data_abs else None
+    )
     out_anims_dir = os.path.join(out_dir_abs, "animations")
     os.makedirs(out_dir_abs, exist_ok=True)
 
     enabled_list = sorted(set(enabled_packs)) if enabled_packs is not None else None
+    enabled_low_set: Optional[Set[str]] = (
+        {str(p).strip().lower() for p in enabled_list} if enabled_list is not None else None
+    )
+    preserve_set: Set[str] = {str(p).strip() for p in (preserve_packs or ()) if str(p).strip()}
+    preserve_low_set: Set[str] = {p.lower() for p in preserve_set}
+    direct_ext_map: Dict[str, str] = dict(direct_external_files or {})
 
     log("=== OStimNG Multi-Pack -> OStimGTA Asset Conversion Pipeline ===")
-    log(f"Base Ref:   {ref_data_abs}")
+    log(f"Base Ref:   {ref_data_abs or '(cached bind pose)'}")
     log(f"Packs Dir:  {packs_dir_abs or '(disabled)'}")
     log(f"Packs:      {', '.join(enabled_list) if enabled_list is not None else 'ALL'}")
     log(f"Output Dir: {out_dir_abs}")
-    log(f"Workers:    {n_workers} | Force rebuild: {force}\n")
+    log(f"Workers:    {n_workers} | Force rebuild: {force} | Incremental: {incremental}\n")
 
-    # Step 1: Verify vectorized B-spline math & build canonical Skyrim bind pose
+    # Step 1: Verify vectorized B-spline math & build/load canonical Skyrim bind pose
     _check_cancel(cancel_event)
     prog("bind_pose", 0, 1, "Building canonical Skyrim bind pose...")
-    log("[1/7] Verifying vectorized B-spline evaluator & building canonical Skyrim bind pose...")
-    verify_vectorized_bspline(base_anim_root)
-    bind = build_canonical_bind_pose(base_anim_root)
-    diag_report_path = os.path.join(out_dir_abs, "bind_pose_verification.md")
-    run_bind_pose_diagnostics(base_anim_root, bind, diag_report_path)
-    log("      Vectorized B-spline check: PASS (< 1e-11 max error)")
-    log(f"      Canonical skyPelvisHeight: {bind.sky_pelvis_height_m:.6f} m")
-    log("      Standing & Missionary FK sanity checks: ALL PASS\n")
+    bind_cache_path = os.path.join(out_anims_dir, "bind_pose_cache.json")
+    bind: Optional[CanonicalBindPose] = None
+    if incremental and (not base_anim_root or not os.path.isdir(base_anim_root)):
+        bind = load_bind_pose_cache(bind_cache_path)
+    if bind is not None:
+        log("[1/7] Loaded canonical Skyrim bind pose from animations/bind_pose_cache.json")
+        log(f"      Canonical skyPelvisHeight: {bind.sky_pelvis_height_m:.6f} m\n")
+    else:
+        if not base_anim_root or not os.path.isdir(base_anim_root):
+            raise RuntimeError(
+                "Missing base OStimNG animations folder and animations/bind_pose_cache.json; "
+                "cannot compute Skyrim bind pose."
+            )
+        log("[1/7] Verifying vectorized B-spline evaluator & building canonical Skyrim bind pose...")
+        verify_vectorized_bspline(base_anim_root)
+        bind = build_canonical_bind_pose(base_anim_root)
+        save_bind_pose_cache(bind_cache_path, bind)
+        diag_report_path = os.path.join(out_dir_abs, "bind_pose_verification.md")
+        run_bind_pose_diagnostics(base_anim_root, bind, diag_report_path)
+        log("      Vectorized B-spline check: PASS (< 1e-11 max error)")
+        log(f"      Canonical skyPelvisHeight: {bind.sky_pelvis_height_m:.6f} m")
+        log("      Standing & Missionary FK sanity checks: ALL PASS\n")
     prog("bind_pose", 1, 1, "Bind pose verified")
 
     # Step 2: Discover selected packs (HKX, animlists, annotations, scenes, icons, metadata)
     _check_cancel(cancel_event)
     prog("discover", 0, 1, "Discovering pack assets...")
-    log("[2/7] Discovering assets across base OStimNG + selected packs...")
+    log("[2/7] Discovering assets across selected packs...")
     (
         clips,
         all_aliases,
@@ -2030,7 +2557,7 @@ def run_conversion(
         tr_roots,
         total_hkx_scanned,
         skipped_dups,
-    ) = discover_all_pack_sources(ref_data_abs, packs_dir_abs, enabled_packs=enabled_list)
+    ) = discover_all_pack_sources(ref_data_abs or "", packs_dir_abs, enabled_packs=enabled_list)
 
     pack_clip_counts = Counter(c.pack for c in clips.values())
     log(f"      Source .hkx scanned (excl. behaviors/fomod/Nemesis/Spawned): {total_hkx_scanned:,}")
@@ -2039,12 +2566,12 @@ def run_conversion(
     log(f"      Source scene JSONs discovered: {len(scene_sources):,}\n")
     prog("discover", 1, 1, f"Found {len(clips):,} clips, {len(scene_sources):,} scenes")
 
-    # Step 3: Convert all .hkx -> .oanim (with incremental cache support)
+    # Step 3: Convert all .hkx -> .oanim (with incremental cache & preserved-pack support)
     _check_cancel(cancel_event)
     manifest_anims: Dict[str, Dict] = {}
     manifest_path = os.path.join(out_anims_dir, "manifest.json")
     prev_manifest_anims: Dict[str, Dict] = {}
-    if not force and os.path.isfile(manifest_path):
+    if os.path.isfile(manifest_path):
         try:
             with open(manifest_path, "r", encoding="utf-8") as mf:
                 prev_m = json.load(mf)
@@ -2055,10 +2582,30 @@ def run_conversion(
 
     verified_files = 0
     alias_count = 0
+    newly_written_stems: Set[str] = set()
     if not skip_anims:
         log("[3/7] Converting Havok .hkx animations to .oanim v2...")
         t_anim = time.perf_counter()
         os.makedirs(out_anims_dir, exist_ok=True)
+
+        # Preserve previously installed packs' .oanim manifest entries when running incrementally
+        # or when specific already-installed packs are explicitly preserved (e.g. deleted local source).
+        preserved_clip_count = 0
+        if prev_manifest_anims and (incremental or preserve_low_set):
+            for p_stem, p_meta in prev_manifest_anims.items():
+                if p_stem in clips:
+                    continue
+                p_pack = str(p_meta.get("pack") or "OStim").strip().lower()
+                keep_entry = (
+                    (p_pack not in enabled_low_set if enabled_low_set is not None else False)
+                    if incremental
+                    else (p_pack in preserve_low_set)
+                )
+                if keep_entry and os.path.isfile(os.path.join(out_anims_dir, f"{p_stem}.oanim")):
+                    manifest_anims[p_stem] = p_meta
+                    preserved_clip_count += 1
+            if preserved_clip_count:
+                log(f"      Preserved existing clips from unchanged packs: {preserved_clip_count:,}")
 
         tasks = []
         reused_count = 0
@@ -2083,6 +2630,7 @@ def run_conversion(
                 manifest_anims[stem] = prev
                 reused_count += 1
             else:
+                newly_written_stems.add(stem)
                 tasks.append((
                     stem,
                     cs.hkx_path,
@@ -2096,14 +2644,14 @@ def run_conversion(
         log(f"      Incremental cache reused: {reused_count:,} | To convert now: {len(tasks):,}")
         prog("convert", 0, max(1, len(tasks)), f"Converting 0 / {len(tasks):,} clips (cached: {reused_count:,})")
 
-        errors: List[str] = []
+        errors: List[Tuple[str, str, str]] = []
 
         def _record_result(stem: str, meta: Optional[Dict], err: Optional[str]) -> None:
+            cs = clips[stem]
             if err:
-                errors.append(err)
+                errors.append((cs.pack, stem, err))
             else:
                 assert meta is not None
-                cs = clips[stem]
                 st_stat = os.stat(cs.hkx_path)
                 meta["path"] = f"animations/{stem}.oanim"
                 meta["pack"] = cs.pack
@@ -2168,10 +2716,26 @@ def run_conversion(
                         log(f"      Progress: {done:,}/{len(tasks):,} ({rate:.0f} clips/s)...")
 
         if errors:
-            log(f"      DECODE ERRORS ({len(errors)}):")
-            for e in errors[:25]:
-                log(f"        {e}")
-            raise RuntimeError(f"HKX decode failed for {len(errors)} file(s): {errors[0]}")
+            base_errors = [(p, st, e) for p, st, e in errors if p == "OStim"]
+            addon_errors = [(p, st, e) for p, st, e in errors if p != "OStim"]
+            if base_errors:
+                log(f"      BASE OSTIM DECODE ERRORS ({len(base_errors)}):")
+                for _, _, e in base_errors[:25]:
+                    log(f"        {e}")
+                raise RuntimeError(f"HKX decode failed for {len(base_errors)} base OStim file(s): {base_errors[0][2]}")
+            if addon_errors:
+                cat_counts = Counter((p, _categorize_hkx_error(e)) for p, _, e in addon_errors)
+                log(f"      [WARN] Skipped {len(addon_errors)} unsupported/non-animation add-on .hkx clip(s):")
+                for (p, cat), cnt in cat_counts.most_common():
+                    log(f"        - [{p}] {cat}: {cnt}")
+                for p, st, e in addon_errors[:10]:
+                    log(f"          sample [{p}] {st}: {e}")
+                if len(addon_errors) > 10:
+                    log(f"          ... and {len(addon_errors) - 10} more")
+                if tasks and not manifest_anims:
+                    raise RuntimeError(
+                        f"HKX conversion produced 0 valid clips ({len(addon_errors)} failed): {addon_errors[0][2]}"
+                    )
 
         _check_cancel(cancel_event)
 
@@ -2187,9 +2751,55 @@ def run_conversion(
             alias_meta["pack"] = pack_lbl
             alias_meta["aliasOf"] = target_stem
             manifest_anims[alias_ev] = alias_meta
+            newly_written_stems.add(alias_ev)
             alias_count += 1
 
-        # Remove any stale .oanim files not in manifest_anims
+        # Incremental cross-pack tail alias resolution: if a newly added scene-only pack
+        # asks for <prefix>_<tail>_i while an already-installed animation-only pack provided
+        # <Original>-<tail>_i in manifest_anims, materialize the .oanim alias on disk.
+        if incremental and scene_sources and manifest_anims:
+            by_tail: Dict[str, str] = {}
+            for st_existing in sorted(manifest_anims.keys()):
+                if "-" in st_existing:
+                    by_tail.setdefault(st_existing.split("-", 1)[1], st_existing)
+            if by_tail:
+                wanted_inc: Dict[str, str] = {}
+                for ss in scene_sources:
+                    actors = ss.data.get("actors", []) if isinstance(ss.data, dict) else []
+                    idxs = set(range(len(actors)))
+                    idxs.update(
+                        a["animationIndex"] for a in actors
+                        if isinstance(a, dict) and isinstance(a.get("animationIndex"), int)
+                    )
+                    for sp in ss.data.get("speeds", []) if isinstance(ss.data, dict) else []:
+                        base = str(sp.get("animation", "") if isinstance(sp, dict) else "").lower()
+                        if base:
+                            for i in idxs:
+                                wanted_inc.setdefault(f"{base}_{i}", ss.pack)
+                for st_need, pack_lbl in sorted(wanted_inc.items()):
+                    if st_need in manifest_anims:
+                        continue
+                    parts = st_need.split("_")
+                    src_st = next(
+                        (by_tail[t] for k in range(1, min(4, len(parts)))
+                         for t in ["_".join(parts[k:])] if t in by_tail),
+                        None,
+                    )
+                    if src_st is None:
+                        continue
+                    src_oanim = os.path.join(out_anims_dir, f"{src_st}.oanim")
+                    dst_oanim = os.path.join(out_anims_dir, f"{st_need}.oanim")
+                    if os.path.isfile(src_oanim):
+                        shutil.copy2(src_oanim, dst_oanim)
+                        alias_meta = dict(manifest_anims[src_st])
+                        alias_meta["path"] = f"animations/{st_need}.oanim"
+                        alias_meta["pack"] = pack_lbl
+                        alias_meta["aliasOf"] = src_st
+                        manifest_anims[st_need] = alias_meta
+                        newly_written_stems.add(st_need)
+                        alias_count += 1
+
+        # Remove any stale .oanim files not in manifest_anims (preserved packs are already in manifest_anims)
         valid_oanim_names = {f"{stem}.oanim" for stem in manifest_anims}
         stale_removed = 0
         for fn in os.listdir(out_anims_dir):
@@ -2197,27 +2807,34 @@ def run_conversion(
                 os.remove(os.path.join(out_anims_dir, fn))
                 stale_removed += 1
 
-        # Parallel round-trip verify EVERY written .oanim file
+        # Parallel round-trip verify written .oanim files (in incremental mode, verify only newly written files)
         _check_cancel(cancel_event)
-        log(f"      Verifying {len(manifest_anims):,} .oanim binary files...")
-        prog("verify", 0, max(1, len(manifest_anims)), f"Verifying {len(manifest_anims):,} .oanim files...")
-        all_oanim_paths = [os.path.join(out_anims_dir, f"{stem}.oanim") for stem in sorted(manifest_anims.keys())]
+        stems_to_verify = (
+            sorted(s for s in newly_written_stems if s in manifest_anims)
+            if incremental
+            else sorted(manifest_anims.keys())
+        )
+        log(f"      Verifying {len(stems_to_verify):,} .oanim binary files...")
+        prog("verify", 0, max(1, len(stems_to_verify)), f"Verifying {len(stems_to_verify):,} .oanim files...")
+        all_oanim_paths = [os.path.join(out_anims_dir, f"{stem}.oanim") for stem in stems_to_verify]
         if all_oanim_paths:
             chunk_size = max(1, len(all_oanim_paths) // max(1, n_workers * 2))
             chunks = [all_oanim_paths[i:i + chunk_size] for i in range(0, len(all_oanim_paths), chunk_size)]
             if n_workers > 1 and len(chunks) > 1:
+                class _VerifyFailedError(Exception):
+                    pass
                 try:
                     with ProcessPoolExecutor(max_workers=n_workers) as pool:
                         for cnt, verr in pool.map(_worker_verify_batch, chunks):
                             _check_cancel(cancel_event)
                             if verr:
-                                raise RuntimeError(f"Round-trip verification failed: {verr}")
+                                raise _VerifyFailedError(f"Round-trip verification failed: {verr}")
                             verified_files += cnt
                             prog("verify", verified_files, len(all_oanim_paths), f"Verified {verified_files:,} / {len(all_oanim_paths):,}")
                 except ConversionCancelled:
                     raise
-                except RuntimeError:
-                    raise
+                except _VerifyFailedError as exc:
+                    raise RuntimeError(str(exc)) from exc
                 except Exception:
                     verified_files = 0
                     for p in all_oanim_paths:
@@ -2231,14 +2848,17 @@ def run_conversion(
                     verified_files += 1
                 prog("verify", verified_files, len(all_oanim_paths), f"Verified {verified_files:,} / {len(all_oanim_paths):,}")
 
-        # Compute animation statistics
-        total_anim_bytes = sum(m["bytes"] for m in manifest_anims.values())
-        total_frames_out = sum(m["numFrames"] for m in manifest_anims.values())
-        total_anns_out = sum(len(m["annotations"]) for m in manifest_anims.values())
-        bones_52 = sum(1 for m in manifest_anims.values() if m["numBones"] == 52)
-        bones_56 = sum(1 for m in manifest_anims.values() if m["numBones"] == 56)
-        src_track_dist = Counter(m["srcTracks"] for m in manifest_anims.values())
-        final_pack_clips = Counter(m["pack"] for m in manifest_anims.values())
+        # Compute animation statistics (use .get() safely since preserved WW/VaM clips omit srcTracks)
+        total_anim_bytes = sum(int(m.get("bytes", 0)) for m in manifest_anims.values())
+        total_frames_out = sum(int(m.get("numFrames", m.get("frames", 0))) for m in manifest_anims.values())
+        total_anns_out = sum(len(m.get("annotations", ())) for m in manifest_anims.values())
+        bones_52 = sum(1 for m in manifest_anims.values() if m.get("numBones") == 52)
+        bones_56 = sum(1 for m in manifest_anims.values() if m.get("numBones") == 56)
+        src_track_dist = Counter(m["srcTracks"] for m in manifest_anims.values() if "srcTracks" in m)
+        final_pack_clips = Counter(m.get("pack", "OStim") for m in manifest_anims.values())
+        ordered_packs = [p for p in PACK_ORDER if final_pack_clips[p]] + [
+            p for p in sorted(final_pack_clips.keys()) if p not in PACK_ORDER and final_pack_clips[p]
+        ]
 
         # Write compact-yet-clean manifest.json
         manifest = {
@@ -2250,8 +2870,8 @@ def run_conversion(
             "totalSourceHkx": total_hkx_scanned,
             "uniqueClips": len(clips),
             "eventAliases": alias_count,
-            "totalOanimFiles": verified_files,
-            "packs": {p: final_pack_clips[p] for p in PACK_ORDER if final_pack_clips[p]},
+            "totalOanimFiles": len(manifest_anims),
+            "packs": {p: final_pack_clips[p] for p in ordered_packs},
             "srcTrackDistribution": {str(k): v for k, v in sorted(src_track_dist.items())},
             "animations": {k: manifest_anims[k] for k in sorted(manifest_anims.keys())},
         }
@@ -2260,8 +2880,8 @@ def run_conversion(
 
         dt_anim = time.perf_counter() - t_anim
         log(
-            f"      Converted & verified {len(clips):,} unique clips (+ {alias_count} aliases = {verified_files:,} .oanim files, "
-            f"stale removed={stale_removed}) in {dt_anim:.1f}s"
+            f"      Converted & verified {len(clips):,} unique clips (+ {alias_count} aliases, "
+            f"verified={verified_files:,}, total in manifest={len(manifest_anims):,}, stale removed={stale_removed}) in {dt_anim:.1f}s"
         )
         log(f"      Bone slot split: {bones_52:,} clips @ 52 bones, {bones_56:,} clips @ 56 bones (XPMSSE)")
         log(f"      Source track counts: {dict(sorted(src_track_dist.items()))}")
@@ -2280,7 +2900,12 @@ def run_conversion(
     prog("scenes", 0, 1, "Processing scene JSONs & navigation graph...")
     log("[4/7] Normalizing scene JSONs, merging shared hubs & materializing origin navigations...")
     pack_stats, skipped_scenes, tt_merges, mat_edges = process_and_write_scenes(
-        scene_sources, out_dir_abs, set(manifest_anims.keys())
+        scene_sources,
+        out_dir_abs,
+        set(manifest_anims.keys()),
+        incremental=incremental,
+        replace_packs=set(enabled_list) if (incremental and enabled_list is not None) else None,
+        preserve_packs=preserve_set if preserve_set else None,
     )
     total_playable = sum(s["total"] for s in pack_stats.values())
     log(f"      Emitted {total_playable:,} playable scenes (merged {tt_merges} duplicate tt_* hub files, materialized {mat_edges:,} origin->destination edges)")
@@ -2289,12 +2914,33 @@ def run_conversion(
     log(f"      {'Pack':<12s} | {'Clips':>6s} | {'Scenes':>6s} | {'1P':>4s} | {'2P':>5s} | {'3P':>4s} | {'4P':>4s} | {'5P+':>4s} | {'Furn':>5s} | {'Trans':>5s}")
     log("      " + "-" * 78)
     final_pack_clips = Counter(m.get("pack", "OStim") for m in manifest_anims.values())
+    enabled_check = {str(x).strip().lower() for x in enabled_list} if enabled_list is not None else None
+    # Identify enabled external-format packs (Sims 4 WW / VaM) that will be converted in Step 6b
+    ext_pack_labels: Set[str] = set()
+    for pack_label, folder in GENERIC_PACKS:
+        if enabled_check is not None and pack_label.lower() not in enabled_check:
+            continue
+        if pack_label.lower() in preserve_low_set:
+            continue
+        src_ext = direct_ext_map.get(pack_label) or (os.path.join(packs_dir_abs, folder) if packs_dir_abs else "")
+        ww_f, vam_f = scan_external_pack_files(src_ext)
+        if ww_f or vam_f:
+            ext_pack_labels.add(pack_label)
+    disabled_packs: List[str] = []
     for p in PACK_ORDER:
         ps = pack_stats.get(p, {"total": 0, "1P": 0, "2P": 0, "3P": 0, "4P": 0, "5P+": 0, "furniture": 0, "transitions": 0})
+        if enabled_check is not None and p.lower() not in enabled_check and ps["total"] == 0:
+            disabled_packs.append(p)
+            continue
+        if ps["total"] == 0 and p in ext_pack_labels:
+            log(f"      {p:<12s} | (external WW/VaM pack — converted in step [6b] below)")
+            continue
         log(
             f"      {p:<12s} | {final_pack_clips[p]:6d} | {ps['total']:6d} | {ps['1P']:4d} | {ps['2P']:5d} | "
             f"{ps['3P']:4d} | {ps['4P']:4d} | {ps['5P+']:4d} | {ps['furniture']:5d} | {ps['transitions']:5d}"
         )
+    if disabled_packs:
+        log(f"      Preserved / skipped packs (untouched): {', '.join(disabled_packs)}")
     log("")
     prog("scenes", 1, 1, f"Emitted {total_playable:,} scenes")
 
@@ -2309,10 +2955,40 @@ def run_conversion(
             json.dump(skipped_scenes, f, indent=2)
         log("")
 
+    # Clear per-pack diagnostics for any enabled pack that produced 0 playable scenes
+    for p in PACK_ORDER:
+        if enabled_check is not None and p.lower() not in enabled_check:
+            continue
+        if p in ext_pack_labels or p.lower() in preserve_low_set:
+            continue
+        ps = pack_stats.get(p, {"total": 0})
+        if ps["total"] > 0:
+            continue
+        p_skipped = [x for x in skipped_scenes if x["pack"] == p]
+        p_missing = [x for x in p_skipped if x["reason"] == "missing_clips"]
+        if p_missing:
+            sample_clips = sorted({c for x in p_missing for c in x.get("missing", [])})[:6]
+            log(
+                f"      [WARNING] Pack '{p}' produced 0 playable scenes: {len(p_missing)} scene(s) require "
+                f"missing .hkx animation clip(s) (e.g. {', '.join(sample_clips)}). "
+                "Install the required base animation pack alongside it."
+            )
+        elif final_pack_clips[p] > 0:
+            log(
+                f"      [WARNING] Pack '{p}' brought {final_pack_clips[p]} .hkx clip(s) but 0 OStim/SLAL scene JSONs. "
+                "This appears to be an animation-only resource pack (needs a matching OStim/SLAL scene pack)."
+            )
+        else:
+            log(
+                f"      [WARNING] Pack '{p}' produced 0 clips and 0 scenes. "
+                "Verify the archive contains OStim Standalone (SKSE/Plugins/OStim/scenes + meshes/*.hkx), "
+                "SLAL (SLAnims/json + meshes/*.hkx), Sims 4 WW (.package), or VaM (.var/.bvh) files."
+            )
+
     # Step 5: Convert DDS/PNG icons across all packs
     _check_cancel(cancel_event)
     prog("icons", 0, 1, "Converting UI icons to PNG...")
-    log("[5/7] Converting UI icons across all packs to RGBA .png (max 128x128)...")
+    log("[5/7] Converting UI icons across selected packs to RGBA .png (max 128x128)...")
     n_icons, n_resized, n_dup_icons, icons_bytes = convert_dds_icons_multi(icon_roots, out_dir_abs, max_size=128)
     log(f"      Converted {n_icons:,} unique icons ({n_resized:,} resized, {n_dup_icons:,} duplicates skipped), {icons_bytes / (1024*1024):.2f} MB\n")
     prog("icons", 1, 1, f"Converted {n_icons:,} icons")
@@ -2329,16 +3005,73 @@ def run_conversion(
     log(f"      Translations transcoded to UTF-8: {n_tr:,} files ({tr_bytes / 1024:.1f} KB)\n")
     prog("assets", 1, 1, "Assets merged")
 
-    # Step 7: Final cross-check of ALL emitted scene animation references
+    # Step 6b: Convert any imported external-format packs (Sims 4 WickedWhims .package, Virt-A-Mate .var/.bvh)
+    if (packs_dir_abs or direct_ext_map) and GENERIC_PACKS:
+        enabled_low = (
+            {str(p).strip().lower() for p in enabled_list} if enabled_list is not None else None
+        )
+        ext_converted = False
+        for pack_label, folder in GENERIC_PACKS:
+            if enabled_low is not None and pack_label.lower() not in enabled_low:
+                continue
+            if pack_label.lower() in preserve_low_set:
+                continue
+            src_ext = direct_ext_map.get(pack_label) or (os.path.join(packs_dir_abs, folder) if packs_dir_abs else "")
+            ww_files, vam_files = scan_external_pack_files(src_ext)
+            if ww_files:
+                _check_cancel(cancel_event)
+                import convert_sims4_ww as s4ww
+                prog("assets", 0, 1, f"Converting Sims 4 WW pack '{pack_label}'...")
+                log(f"[6b] Converting Sims 4 WickedWhims pack '{pack_label}' ({len(ww_files)} .package file(s))...")
+                ww_res = s4ww.convert_ww_packages(
+                    ww_files,
+                    out_dir_abs,
+                    pack_name=pack_label,
+                    link_to_hubs=True,
+                    bake_contacts_after=False,
+                    log_cb=log,
+                    progress_cb=lambda cur, tot, msg: prog("ext_packs", cur, tot, msg),
+                    cancel_event=cancel_event,
+                )
+                total_playable += int(ww_res.get("scenes_written", 0))
+                ext_converted = True
+            if vam_files:
+                _check_cancel(cancel_event)
+                import convert_vam as cvam
+                prog("assets", 0, 1, f"Converting Virt-A-Mate pack '{pack_label}'...")
+                log(f"[6b] Converting Virt-A-Mate pack '{pack_label}' ({len(vam_files)} file(s))...")
+                vam_res = cvam.convert_vam_inputs(
+                    vam_files,
+                    out_dir_abs,
+                    pack_name=pack_label,
+                    link_to_hubs=True,
+                    bake_contacts_after=False,
+                    log_cb=log,
+                )
+                total_playable += int(vam_res.get("scenes_written", 0))
+                ext_converted = True
+        if ext_converted:
+            manifest_path = os.path.join(out_dir_abs, "animations", "manifest.json")
+            if os.path.isfile(manifest_path):
+                with open(manifest_path, "r", encoding="utf-8") as mf:
+                    manifest_anims = json.load(mf).get("animations", {})
+
+    # Step 7: Final cross-check of emitted scene animation references
     _check_cancel(cancel_event)
     prog("crosscheck", 0, 1, "Cross-checking scene animation coverage...")
-    log("[7/7] Cross-checking EVERY speed & actor reference in ALL emitted scenes...")
-    checked_refs, missing_refs = verify_scene_animation_coverage(os.path.join(out_dir_abs, "data"), manifest_anims)
+    log("[7/7] Cross-checking EVERY speed & actor reference in emitted scenes...")
+    check_packs = enabled_list if incremental else None
+    checked_refs, missing_refs = verify_scene_animation_coverage(
+        os.path.join(out_dir_abs, "data"), manifest_anims, only_packs=check_packs
+    )
     log(f"      Scene animation refs checked: {checked_refs:,} | Missing: {len(missing_refs)}")
     if missing_refs:
         for m in missing_refs[:15]:
             log(f"        MISSING: {m}")
         raise RuntimeError(f"Scene animation coverage check failed: {len(missing_refs)} missing ref(s)")
+
+    if incremental or preserve_low_set:
+        total_playable = count_installed_scene_files(out_dir_abs)
 
     # Compute total output size
     total_out_bytes = 0

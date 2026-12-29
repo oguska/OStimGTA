@@ -34,6 +34,7 @@
 #include "main.h"
 #include "ostim_graph.h"  // scene_search (SEARCH_MENU word matching)
 #include "saved_characters.h"
+#include "vsu_undress.h"
 
 namespace ostim::ui {
 
@@ -67,6 +68,31 @@ constexpr uint32_t kBadgeBg        = 0x1F2937DDu;  // Status badge pill
 // ============================================================================
 //  UI Panel Modes & Search Categories
 // ============================================================================
+// Body areas offered by FLUIDS_MENU. `zone` is the numeric phys::CumZone value.
+struct FluidAreaDef { int zone; const char* en; const char* ru; };
+inline constexpr FluidAreaDef kFluidAreas[] = {
+    {0,  "Face",            "Лицо"},
+    {9,  "Hair",            "Волосы"},
+    {6,  "Neck",            "Шея"},
+    {1,  "Chest",           "Грудь"},
+    {2,  "Belly",           "Живот"},
+    {5,  "Lower belly",     "Низ живота"},
+    {3,  "Back",            "Спина"},
+    {13, "Buttocks",        "Ягодицы"},
+    {7,  "Left shoulder",   "Левое плечо"},
+    {8,  "Right shoulder",  "Правое плечо"},
+    {18, "Left arm",        "Левая рука"},
+    {19, "Right arm",       "Правая рука"},
+    {14, "Left thigh",      "Левое бедро"},
+    {15, "Right thigh",     "Правое бедро"},
+    {16, "Left calf",       "Левая голень"},
+    {17, "Right calf",      "Правая голень"},
+};
+inline constexpr int kFluidAreaCount = static_cast<int>(sizeof(kFluidAreas) / sizeof(kFluidAreas[0]));
+// Rows: person, amount, clear person, clear everyone, then the areas.
+inline constexpr int kFluidFirstAreaRow = 4;
+inline constexpr int kFluidRowCount     = kFluidFirstAreaRow + kFluidAreaCount;
+
 enum class UiPanel : uint8_t {
     NONE = 0,
     HUD_ONLY,
@@ -80,8 +106,10 @@ enum class UiPanel : uint8_t {
     APPEARANCE_MENU,
     BODY_MORPH_MENU,
     ACTORS_MENU,
-    LIVING_WORLD_MENU,
     PHOTO_STUDIO_MENU,
+    WARDROBE_MENU,
+    FLUIDS_MENU,
+    SEQUENCES_MENU,
 };
 
 enum class SceneCategory : uint8_t {
@@ -138,7 +166,7 @@ enum class SettingsTab : uint8_t {
     AUTOMODE,
     AUDIO_FACIAL,
     CAMERA_HUD,
-    LIVING_WORLD,
+    GAMEPAD,
     COUNT,
 };
 
@@ -152,7 +180,7 @@ inline const char* settingsTabLabel(SettingsTab t) {
         case SettingsTab::AUTOMODE:     return tr(Str::TabAutoMode);
         case SettingsTab::AUDIO_FACIAL: return tr(Str::TabAudioFacial);
         case SettingsTab::CAMERA_HUD:   return tr(Str::TabCameraHud);
-        case SettingsTab::LIVING_WORLD: return (ostim::i18n::getLang() == ostim::i18n::Lang::RU) ? "Мир" : "World";
+        case SettingsTab::GAMEPAD:      return tr(Str::TabGamepad);
         default:                        return tr(Str::TabGeneral);
     }
 }
@@ -168,7 +196,11 @@ struct ActorHudView {
     float            excitement  = 0.0f;     // 0.0 .. 100.0
     bool             isClimaxing = false;
     bool             isAfterglow = false;
-    bool             isUndressed = false;
+    bool             isUndressed         = false;
+    float            voiceVolumeOverride = -1.0f;  // <0 = Default (global gender volume), 0..1 = manual per-actor override
+    int8_t           erectionOverride    = 0;      // 0=Auto (PPA), 1=Force Erect, 2=Force Flaccid
+    uint16_t         wornSlotMask     = 0;
+    uint16_t         strippedSlotMask = 0;
     FemaleAppearance femaleApp{};
     MaleAppearance   maleApp{};
     float            bodyMorphs[kBodyMorphChannelCount] = {};
@@ -211,12 +243,44 @@ struct FurnitureSpotView {
     float       distanceMeters = 0.0f;
 };
 
+// SEQUENCES_MENU rows before the list of sequences
+inline constexpr int kSeqFirstRow     = 8;
+inline constexpr int kSeqEditFirstRow = 4;
+inline constexpr int kSeqEditNone     = -2;
+inline constexpr int kSeqEditDraft    = -1;
+
+struct SequenceStepView {
+    std::string sceneName;
+    float       durationSec = 0.0f;
+    int         speed       = -1;
+    bool        untilClimax = false;
+    bool        hasClimaxEv = false;
+    int         eventCount  = 0;
+    bool        playable    = false;
+};
+
+struct SequenceEntryView {
+    std::string                   name;
+    std::string                   pack;
+    std::string                   furniture;
+    int                           actorCount = 0;
+    int                           steps      = 0;
+    int                           playable   = 0;
+    int                           totalSec   = 0;
+    int                           eventCount = 0;
+    bool                          loop       = false;
+    bool                          editable   = false;
+    std::vector<SequenceStepView> stepViews;
+};
+
 struct AlignSlotView {
     std::string label;                  // e.g. "Актёр 0 (Игрок)"
     float       offsetX   = 0.0f;       // meters
     float       offsetY   = 0.0f;       // meters
     float       offsetZ   = 0.0f;       // meters
     float       rotation  = 0.0f;       // degrees (-180..180)
+    float       tiltFwd   = 0.0f;       // degrees (-90..90)
+    float       tiltSide  = 0.0f;       // degrees (-90..90)
     float       scale     = 1.0f;       // 0.70..1.30
     int         sosBend   = 0;          // -10 (flaccid) .. +9
 };
@@ -283,8 +347,9 @@ struct UiViewState {
     int         cinematicPovIdx  = 0;
     std::string cinematicShotTag;
     bool        edgingActive     = false;
-    bool        actorsUndressed  = false;
-    bool        hudVisible       = true;
+    bool        actorsUndressed        = false;
+    bool        actorsPartialUndressed = false;
+    bool        hudVisible             = true;
 
     // Block 2: PhotoMode (Freeze-Frame / Roll / DoF / Facial) & Studio Lighting live state
     bool        photoFrozen          = false;
@@ -324,9 +389,41 @@ struct UiViewState {
     // Actors (excitement bars & alignment)
     std::vector<ActorHudView>      actors;
     std::vector<AlignSlotView>     alignSlots;
+    float                          sceneShiftX   = 0.0f;  // whole-scene shift (Left/Right, meters)
+    float                          sceneShiftY   = 0.0f;  // whole-scene shift (Forward/Back, meters)
+    float                          sceneShiftZ   = 0.0f;  // whole-scene shift (Up/Down, meters)
+    float                          sceneShiftRot = 0.0f;  // whole-scene yaw offset (degrees)
 
     // Outbound navigation items for current scene
     std::vector<NavItemView>       navItems;
+
+    // Sequence packs & Queue Builder (SEQUENCES_MENU / SEARCH_MENU)
+    std::shared_ptr<const std::vector<SequenceEntryView>> sequences;
+    SequenceEntryView              seqDraft{};
+    int                            seqPlayingIdx      = -1;  // -1 = nothing is playing
+    int                            seqStep            = 0;   // 1-based
+    int                            seqStepCount       = 0;
+    bool                           seqPaused          = false;
+    bool                           seqLoop            = false;
+    float                          seqStepElapsedSec  = 0.0f;
+    float                          seqStepDurationSec = 0.0f;
+    bool                           seqStepUntilClimax = false;
+    bool                           seqRecording       = false;
+    bool                           seqRecArmed        = false;
+    int                            seqRecSteps        = 0;
+    int                            seqRecEvents       = 0;
+    int                            seqRecSec          = 0;
+    float                          seqDurationScale   = 1.0f;
+
+    // Live animation clip loop progress (HUD indicator for recording & playback)
+    float                          clipElapsedRealSec  = 0.0f;
+    float                          clipDurationRealSec = 0.0f;
+    float                          clipProgress        = 0.0f;
+    int                            clipLoopCount       = 0;
+
+    // Discovered voice packs for Settings UI ("default", custom folders, optional "random")
+    std::vector<std::string>       voicePacksFemale;
+    std::vector<std::string>       voicePacksMale;
 
     // Scene browser catalog & pack list (shared immutable pointers — zero per-frame deep copies/allocs!)
     std::shared_ptr<const std::vector<SceneEntryView>> allScenes;
@@ -338,6 +435,10 @@ struct UiViewState {
     // Live editable settings mirror
     OStimConfig   settings;
     KeyHintLabels keyHints;
+
+    // Gamepad live indicator & chord label
+    bool        gamepadConnected   = false;
+    std::string gamepadChordLabel  = "LB+RB";
 
     // Appearance / Anatomy state & presets
     bool                          rememberAppearance = false;
@@ -365,57 +466,12 @@ struct UiViewState {
     };
     std::vector<CastPresetSummary> castPresets;
 
-    // Block 5: Living World state (Multi-Thread, Social/Crime, Aftercare, Romance/Economy, Archive, OEquip)
-    struct BgThreadView {
-        int         index          = 0;
-        std::string sceneName;
-        std::string furnitureLabel;
-        int         actorCount     = 2;
-        float       distMeters     = 0.0f;
+    struct UndressPresetView {
+        std::string name;
+        uint16_t    stripMask = 0;
+        bool        builtin   = false;
     };
-    struct DiaryRowView {
-        std::string timestamp;
-        std::string partners;
-        std::string sceneName;
-        std::string furnitureType;
-        int         durationSec    = 0;
-        int         climaxes       = 0;
-    };
-
-    std::vector<BgThreadView> bgThreads;
-    bool                      socialIsPublic        = false;
-    int                       socialWatching        = 0;
-    int                       socialFilming         = 0;
-    int                       socialFleeing         = 0;
-    int                       socialWantedStars     = 0;
-    bool                      aftercareActive       = false;
-    std::string               aftercareModeLabel;
-    float                     aftercareRemainingSec = 0.0f;
-
-    int                       walletCash            = 2500;
-    int                       totalEarned           = 0;
-    int                       totalSpent            = 0;
-    int                       contractsCompleted    = 0;
-    int                       nearestNpcAffinity    = 0;
-    std::string               nearestNpcTier;
-    int                       nearestNpcEncounters  = 0;
-    int                       nearestNpcHirePrice   = 250;
-    int                       nearestNpcEscortPay   = 320;
-    std::string               activeContractLabel;
-
-    int                       archiveTotalScenes    = 0;
-    int                       archiveTotalClimaxes  = 0;
-    int                       archiveTotalMinutes   = 0;
-    int                       archiveShotsCaptured  = 0;
-    std::string               archiveFavScene;
-    std::string               archiveFavFurniture;
-    std::string               archiveFavPartner;
-    std::vector<DiaryRowView> archiveRecentDiary;
-
-    std::string               equippedPropsSummary;
-    uint32_t                  actorStraponMask      = 0;
-    bool                      sceneOnVehicle        = false;
-
+    std::vector<UndressPresetView> undressPresets;
     // Transient status banner (e.g. "Скелет сохранён в skeleton_dump.json")
     std::string statusBanner;
     ULONGLONG   statusBannerUntilMs = 0;
@@ -451,9 +507,12 @@ enum class UiCommandType : uint8_t {
     TRIGGER_PULLOUT,
     SCAN_FURNITURE,
     SELECT_FURNITURE,       // intArg = spotIndex (-1 = ground)
-    ALIGN_ADJUST,           // intArg = actorSlot, subArg = axis(0=X,1=Y,2=Z,3=Rot,4=Scale,5=SoS), floatArg = delta
+    ALIGN_ADJUST,           // intArg = actorSlot, subArg = axis(0=X,1=Y,2=Z,3=Rot,4=Scale,5=SoS,6=TiltFwd,7=TiltSide), floatArg = delta
+    ALIGN_COPY_STAGES,      // intArg = actorSlot (-1 = all): copy this stage's alignment to the other stages
     ALIGN_RESET,            // intArg = actorSlot (-1 = all)
     ALIGN_SAVE,
+    SCENE_SHIFT,            // subArg = axis(0=Left/Right,1=Fwd/Back,2=Up/Down,3=Rot), floatArg = delta
+    SCENE_SHIFT_RESET,      // resets whole-scene anchor position/rotation back to start
     APPLY_SETTINGS,         // configPayload = updated OStimConfig
     SAVE_CONFIG,            // configPayload = updated OStimConfig
     DUMP_SKELETON,
@@ -473,26 +532,12 @@ enum class UiCommandType : uint8_t {
     DELETE_SAVED_CHARACTER,     // intValue = savedCharIdx
     TOGGLE_SAVED_CHAR_GENDER,   // intValue = savedCharIdx (persists VicePeds override or saved char gender)
     SET_ACTOR_BODY_MORPH,       // intValue = actorSlot, subArg = channelIdx (0..11 or -1 reset), floatArg = val
+    SET_ACTOR_VOICE_VOLUME,     // intValue = actorSlot, floatArg = -1.0 (default/global) or 0.0..1.0 (manual override)
+    SET_ACTOR_ERECTION,         // intValue = actorSlot, intValue2 = 0 (Auto), 1 (Force Erect), 2 (Force Flaccid)
     SAVE_CAST_PRESET,           // captures all current scene actors 1:1 into a cast preset
     APPLY_CAST_PRESET,          // intValue = castPresetIdx
     RENAME_CAST_PRESET,         // intValue = castPresetIdx, strArg = new name
     DELETE_CAST_PRESET,         // intValue = castPresetIdx
-    // Block 5: Living World Commands
-    SPAWN_BG_SCENE,             // spawn autonomous 2P background NPC scene nearby
-    JOIN_BG_SCENE,              // intValue = bgThreadIndex (join on the fly)
-    STOP_BG_SCENE,              // intValue = bgThreadIndex
-    STOP_ALL_BG_SCENES,
-    TOGGLE_PRIVATE_MODE,
-    ROMANCE_FLIRT,
-    ROMANCE_GIFT,
-    ROMANCE_INVITE,             // intValue = ServiceLocationPref (0=ground, 1=bed, 2=vehicle)
-    SERVICE_HIRE_NPC,           // intValue = ServiceLocationPref
-    SERVICE_WORK_ESCORT,        // intValue = ServiceLocationPref
-    TOGGLE_ACTOR_STRAPON,       // intValue = actorSlot
-    EQUIP_SCENE_PROP,           // intValue = ScenePropKind (1..5), intValue2 = actorSlot
-    CLEAR_SCENE_PROPS,
-    TAKE_ARCHIVE_SCREENSHOT,
-    SKIP_AFTERCARE,
     // Block 2: PhotoMode & Studio Lighting commands
     TOGGLE_PHOTOMODE,           // instant Freeze-Frame PhotoMode toggle
     PHOTO_STEP_FRAME,           // floatArg = deltaSec (±0.05s) while frozen
@@ -502,6 +547,32 @@ enum class UiCommandType : uint8_t {
     PHOTO_RESET_ALL,            // reset roll + clear all manual facial overrides
     LIGHT_SET_AUTO,             // subArg: 0=mode delta, 1=preset delta, 2=intensity delta, 3=range delta, 4=rim delta, 5=toggle crotchFill
     LIGHT_CUSTOM_OP,            // intArg = slot (0..2), subArg: 0=toggle, 1=placeCam, 2=snapFace, 3=snapCenter, 4=preset delta, 5=intensity delta, 6=range delta, 7=resetAll
+    // Per-slot undressing & saveable type-based presets
+    SEQ_PLAY,                   // intArg = index into UiViewState::sequences
+    SEQ_PAUSE,                  // pause / resume
+    SEQ_SKIP,                   // intArg = +1 next step, -1 previous step
+    SEQ_STOP,
+    SEQ_LOOP,                   // toggle repeat for the running sequence
+    SEQ_DURATION_SCALE,         // floatArg = delta (±0.25f) for live playback duration multiplier
+    SEQ_RECORD,                 // start / stop and save
+    SEQ_RELOAD,                 // read the files again
+    SEQ_DELETE,                 // intArg = sequence index (deletes editable file)
+    SEQ_EDIT_LOOP,              // intArg = sequence index (toggles & saves loop)
+    SEQ_EDIT_SCALE_ALL,         // intArg = sequence index, floatArg = multiplier (0.9 / 1.1)
+    SEQ_EDIT_STEP_DUR,          // intArg = sequence index (-1=draft), subArg = step index, floatArg = deltaSec
+    SEQ_EDIT_STEP_CLIMAX,       // intArg = sequence index (-1=draft), subArg = step index (toggle until:climax)
+    SEQ_EDIT_STEP_DEL,          // intArg = sequence index (-1=draft), subArg = step index (delete step)
+    SEQ_QUEUE_ADD,              // intArg = target (-1=draft, >=0=seq idx), strArg = sceneId, intValue = 1 for whole chain
+    SEQ_QUEUE_UNDO,             // intArg = target (-1=draft, >=0=seq idx) — remove last step
+    SEQ_QUEUE_MOVE,             // intArg = target (-1=draft, >=0=seq idx), subArg = stepIdx, intValue = -1 up / +1 down
+    SEQ_QUEUE_CLEAR,            // clear draft queue
+    SEQ_QUEUE_SAVE,             // intValue = 1 save & play, 0 save only
+    TOGGLE_CLOTH_SLOT,          // intArg = actorSlot, intValue = ClothSlot (0..9)
+    APPLY_UNDRESS_PRESET,       // intArg = actorSlot, intValue = presetIdx
+    SAVE_UNDRESS_PRESET,        // intArg = actorSlot
+    DELETE_UNDRESS_PRESET,      // intValue = presetIdx
+    FLUID_APPLY,                // intArg = actorSlot, intValue = CumZone, subArg = amount (0..2)
+    FLUID_CLEAR,                // intArg = actorSlot (-1 = everyone + ground), intValue = CumZone (-1 = all)
 };
 
 struct UiCommand {
@@ -671,7 +742,8 @@ public:
                 // Auto-Mode is ON: close menu so user watches unobstructed
                 if (panel_ == UiPanel::START_MENU || panel_ == UiPanel::FURNITURE_MENU ||
                     panel_ == UiPanel::SEARCH_MENU || panel_ == UiPanel::APPEARANCE_MENU ||
-                    panel_ == UiPanel::BODY_MORPH_MENU || panel_ == UiPanel::ACTORS_MENU) {
+                    panel_ == UiPanel::BODY_MORPH_MENU || panel_ == UiPanel::ACTORS_MENU ||
+                    panel_ == UiPanel::SEQUENCES_MENU) {
                     leaveSearchPanelLocked();
                     setRenamingSavedLocked(false);
                     panel_ = view_.hudVisible ? UiPanel::HUD_ONLY : UiPanel::NONE;
@@ -683,7 +755,8 @@ public:
             if (panel_ == UiPanel::SCENE_MENU || panel_ == UiPanel::ALIGN_MENU ||
                 panel_ == UiPanel::SEARCH_MENU || panel_ == UiPanel::APPEARANCE_MENU ||
                 panel_ == UiPanel::BODY_MORPH_MENU || panel_ == UiPanel::ACTORS_MENU ||
-                panel_ == UiPanel::PHOTO_STUDIO_MENU || panel_ == UiPanel::HUD_ONLY) {
+                panel_ == UiPanel::PHOTO_STUDIO_MENU || panel_ == UiPanel::WARDROBE_MENU ||
+                panel_ == UiPanel::FLUIDS_MENU || panel_ == UiPanel::HUD_ONLY) {
                 leaveSearchPanelLocked();
                 setRenamingSavedLocked(false);
                 panel_ = UiPanel::NONE;
@@ -763,7 +836,8 @@ public:
             alignActorIdx_       = 0;
         } else {
             actorsMenuTargetIdx_ = std::clamp(actorsMenuTargetIdx_, 0, actorCnt - 1);
-            alignActorIdx_       = std::clamp(alignActorIdx_, 0, actorCnt - 1);
+            // alignActorIdx_: 0 = All Actors (Whole Scene), 1..actorCnt = individual actor slot 0..actorCnt-1
+            alignActorIdx_       = std::clamp(alignActorIdx_, 0, actorCnt);
         }
         updateHighlightedActorLocked();
     }
@@ -844,6 +918,7 @@ public:
 
     void openPanel(UiPanel p) {
         std::lock_guard<std::mutex> lk(stateMtx_);
+        searchQueueTarget_ = kSeqEditNone;
         setPanelLocked(p);
     }
 
@@ -862,14 +937,30 @@ public:
 
     void closeMenu() {
         std::lock_guard<std::mutex> lk(stateMtx_);
+        rebindCapture_     = -1;
+        searchQueueTarget_ = kSeqEditNone;
         leaveSearchPanelLocked();
         setRenamingSavedLocked(false);
         panel_ = (view_.sceneActive && view_.hudVisible) ? UiPanel::HUD_ONLY : UiPanel::NONE;
         updateHighlightedActorLocked();
     }
 
+    void closeMenuOnSceneEnd() {
+        std::lock_guard<std::mutex> lk(stateMtx_);
+        view_.sceneActive = false;
+        allUiHidden_ = false;
+        allUiHiddenAtomic_.store(false, std::memory_order_relaxed);
+        rebindCapture_     = -1;
+        searchQueueTarget_ = kSeqEditNone;
+        leaveSearchPanelLocked();
+        setRenamingSavedLocked(false);
+        panel_ = UiPanel::NONE;
+        updateHighlightedActorLocked();
+    }
+
     void toggleMainMenu() {
         std::lock_guard<std::mutex> lk(stateMtx_);
+        searchQueueTarget_ = kSeqEditNone;
         if (panel_ != UiPanel::NONE && panel_ != UiPanel::HUD_ONLY) {
             leaveSearchPanelLocked();
             setRenamingSavedLocked(false);
@@ -975,6 +1066,11 @@ public:
         if (isSearchPanel && vk == VK_DELETE) {
             if (searchQueryLen_ > 0) {
                 clearSearchQueryLocked();
+            } else if (searchQueueTarget_ != kSeqEditNone) {
+                UiCommand cmd{};
+                cmd.type   = UiCommandType::SEQ_QUEUE_UNDO;
+                cmd.intArg = searchQueueTarget_;
+                pushCommand(std::move(cmd));
             }
             return true;
         }
@@ -986,6 +1082,9 @@ public:
             toggleSearchExpandLocked();
             return true;
         }
+        const bool isSearchQuickAdd  = isSearchPanel && (vk == VK_OEM_PLUS || vk == VK_ADD || vk == VK_INSERT);
+        const bool isSearchQueueUndo = isSearchPanel && (searchQueueTarget_ != kSeqEditNone) && (vk == 'Z');
+        const bool isSearchPreview   = isSearchPanel && (searchQueueTarget_ != kSeqEditNone) && (vk == 'P');
 
         const bool isSettingsPanel = (panel_ == UiPanel::SETTINGS_MENU);
         const bool isTabPrev       = isSettingsPanel && (vk == 'Q' || vk == VK_GAMEPAD_LEFT_SHOULDER);
@@ -999,13 +1098,20 @@ public:
         const bool isActorsPrev      = isActorsPanel && (vk == 'Q' || vk == VK_GAMEPAD_LEFT_SHOULDER);
         const bool isActorsNext      = isActorsPanel && (vk == 'E' || vk == VK_GAMEPAD_RIGHT_SHOULDER);
 
-        const bool isLivingPanel     = (panel_ == UiPanel::LIVING_WORLD_MENU);
-        const bool isLivingPrev      = isLivingPanel && (vk == 'Q' || vk == VK_GAMEPAD_LEFT_SHOULDER);
-        const bool isLivingNext      = isLivingPanel && (vk == 'E' || vk == VK_GAMEPAD_RIGHT_SHOULDER);
-
         const bool isPhotoPanel      = (panel_ == UiPanel::PHOTO_STUDIO_MENU);
         const bool isPhotoPrev       = isPhotoPanel && (vk == 'Q' || vk == VK_GAMEPAD_LEFT_SHOULDER);
         const bool isPhotoNext       = isPhotoPanel && (vk == 'E' || vk == VK_GAMEPAD_RIGHT_SHOULDER);
+
+        const bool isWardrobePanel   = (panel_ == UiPanel::WARDROBE_MENU);
+        const bool isWardrobePrev    = isWardrobePanel && (vk == 'Q' || vk == VK_GAMEPAD_LEFT_SHOULDER);
+        const bool isWardrobeNext    = isWardrobePanel && (vk == 'E' || vk == VK_GAMEPAD_RIGHT_SHOULDER);
+        const bool isWardrobeDel     = isWardrobePanel && (vk == VK_DELETE);
+        const bool isFluidDel        = (panel_ == UiPanel::FLUIDS_MENU) && (vk == VK_DELETE);
+        const bool isSeqDel          = (panel_ == UiPanel::SEQUENCES_MENU) && (vk == VK_DELETE);
+        const bool isSeqMoveUp       = (panel_ == UiPanel::SEQUENCES_MENU) && (seqEditIdx_ != kSeqEditNone) &&
+                                       (vk == 'Q' || vk == VK_GAMEPAD_LEFT_SHOULDER);
+        const bool isSeqMoveDown     = (panel_ == UiPanel::SEQUENCES_MENU) && (seqEditIdx_ != kSeqEditNone) &&
+                                       (vk == 'E' || vk == VK_GAMEPAD_RIGHT_SHOULDER);
 
         const bool isPackPrev    = isSearchPanel && (vk == 'Q' || vk == VK_GAMEPAD_LEFT_SHOULDER);
         const bool isPackNext    = isSearchPanel && (vk == 'E' || vk == VK_GAMEPAD_RIGHT_SHOULDER);
@@ -1016,19 +1122,33 @@ public:
 
         if (!isNavUp && !isNavDown && !isNavLeft && !isNavRight && !isSelect && !isBack &&
             !isPackPrev && !isPackNext && !isPageUp && !isPageDown && !isJumpHome && !isJumpEnd &&
+            !isSearchQuickAdd && !isSearchQueueUndo && !isSearchPreview &&
             !isTabPrev && !isTabNext && !isAppPrev && !isAppNext && !isActorsPrev && !isActorsNext &&
-            !isLivingPrev && !isLivingNext && !isPhotoPrev && !isPhotoNext) {
+            !isPhotoPrev && !isPhotoNext &&
+            !isWardrobePrev && !isWardrobeNext && !isWardrobeDel && !isFluidDel && !isSeqDel &&
+            !isSeqMoveUp && !isSeqMoveDown) {
             return false;
         }
 
         if (isBack) {
             if (panel_ == UiPanel::BODY_MORPH_MENU) {
                 setPanelLocked(UiPanel::APPEARANCE_MENU);
+            } else if (panel_ == UiPanel::SEARCH_MENU && searchQueueTarget_ != kSeqEditNone) {
+                const int retTarget = searchQueueTarget_;
+                setPanelLocked(UiPanel::SEQUENCES_MENU);
+                seqEditIdx_ = retTarget;
+                cursor_     = 0;
+                scroll_     = 0;
+            } else if (panel_ == UiPanel::SEQUENCES_MENU && seqEditIdx_ != kSeqEditNone) {
+                seqEditIdx_ = kSeqEditNone;
+                cursor_     = seqSavedCursor_;
+                scroll_     = seqSavedScroll_;
             } else if (panel_ == UiPanel::ALIGN_MENU || panel_ == UiPanel::SEARCH_MENU ||
                        panel_ == UiPanel::FURNITURE_MENU || panel_ == UiPanel::SETTINGS_MENU ||
                        panel_ == UiPanel::KEYBINDS_MENU || panel_ == UiPanel::APPEARANCE_MENU ||
-                       panel_ == UiPanel::ACTORS_MENU || panel_ == UiPanel::LIVING_WORLD_MENU ||
-                       panel_ == UiPanel::PHOTO_STUDIO_MENU) {
+                       panel_ == UiPanel::ACTORS_MENU || panel_ == UiPanel::PHOTO_STUDIO_MENU ||
+                       panel_ == UiPanel::WARDROBE_MENU || panel_ == UiPanel::FLUIDS_MENU ||
+                       panel_ == UiPanel::SEQUENCES_MENU) {
                 setPanelLocked(view_.sceneActive ? UiPanel::SCENE_MENU : UiPanel::START_MENU);
             } else {
                 panel_ = (view_.sceneActive && view_.hudVisible) ? UiPanel::HUD_ONLY : UiPanel::NONE;
@@ -1049,7 +1169,8 @@ public:
                 break;
             case UiPanel::SEARCH_MENU:
                 handleSearchMenuInputLocked(isNavUp, isNavDown, isNavLeft, isNavRight, isSelect,
-                                            isPackPrev, isPackNext, isPageUp, isPageDown, isJumpHome, isJumpEnd);
+                                            isPackPrev, isPackNext, isPageUp, isPageDown, isJumpHome, isJumpEnd,
+                                            shiftDown, isSearchQuickAdd, isSearchQueueUndo, isSearchPreview);
                 break;
             case UiPanel::FURNITURE_MENU:
                 handleFurnitureMenuInputLocked(isNavUp, isNavDown, isSelect);
@@ -1073,18 +1194,257 @@ public:
                 handleActorsMenuInputLocked(isNavUp, isNavDown, isNavLeft, isNavRight, isSelect,
                                             isActorsPrev, isActorsNext, shiftDown);
                 break;
-            case UiPanel::LIVING_WORLD_MENU:
-                handleLivingWorldMenuInputLocked(isNavUp, isNavDown, isNavLeft, isNavRight, isSelect,
-                                                 isLivingPrev, isLivingNext);
-                break;
             case UiPanel::PHOTO_STUDIO_MENU:
                 handlePhotoStudioMenuInputLocked(isNavUp, isNavDown, isNavLeft, isNavRight, isSelect,
                                                  isPhotoPrev, isPhotoNext, shiftDown);
+                break;
+            case UiPanel::SEQUENCES_MENU:
+                handleSequencesMenuInputLocked(isNavUp, isNavDown, isNavLeft, isNavRight, isSelect, isSeqDel,
+                                               shiftDown, isSeqMoveUp, isSeqMoveDown);
+                break;
+            case UiPanel::WARDROBE_MENU:
+                handleWardrobeMenuInputLocked(isNavUp, isNavDown, isNavLeft, isNavRight, isSelect,
+                                              isWardrobePrev, isWardrobeNext, isWardrobeDel);
+                break;
+            case UiPanel::FLUIDS_MENU:
+                handleFluidsMenuInputLocked(isNavUp, isNavDown, isNavLeft, isNavRight, isSelect, isFluidDel, shiftDown);
                 break;
             default:
                 break;
         }
         return true;
+    }
+
+    // ---- Smooth Analog Gamepad Stick Control for Sliders & Alignment (VISF-style) ----
+    // Called every tick from tickGamepad() while a menu is open.
+    //   - ALIGN_MENU: Right Stick X/Y smoothly move X/Y, LT/RT move Z (or Rot while RB is held),
+    //     and Left Stick X smoothly adjusts the currently highlighted axis row (2..6).
+    //   - Slider/Value menus (BODY_MORPH_MENU, PHOTO_STUDIO_MENU, SETTINGS_MENU, APPEARANCE_MENU,
+    //     ACTORS_MENU): Right Stick X drives proportional smooth stepping (2..26 steps/sec, zero
+    //     initial repeat delay) while D-Pad Left/Right keeps crisp 1-step precision.
+    bool handleGamepadAnalogMenu(float lx, float ly, float rx, float ry,
+                                 float lt, float rt, bool lbHeld, bool rbHeld, float dtSec) {
+        if (dtSec <= 0.0f || dtSec > 0.25f) dtSec = 0.016f;
+        std::lock_guard<std::mutex> lk(stateMtx_);
+        if (panel_ == UiPanel::NONE) return false;
+        if (rebindCapture_ >= 0) return false;
+
+        auto curve = [](float v) -> float {
+            const float a = std::fabs(v);
+            if (a < 0.08f) return 0.0f;
+            return (v >= 0.0f ? 1.0f : -1.0f) * a * a;
+        };
+
+        bool consumed = false;
+
+        if (panel_ == UiPanel::ALIGN_MENU) {
+            const int actorCount  = std::max(1, static_cast<int>(view_.alignSlots.size()));
+            const int targetCount = actorCount + 1;
+            alignActorIdx_ = std::clamp(alignActorIdx_, 0, targetCount - 1);
+            alignStepIdx_  = std::clamp(alignStepIdx_, 0, kAlignStepCount - 1);
+            const bool wholeScene = (alignActorIdx_ == 0);
+            const int  slot       = alignActorIdx_ - 1;
+            const float fineMul   = lbHeld ? 0.30f : 1.0f;
+            // Base continuous speed scales with selected Align Step (10 steps/sec at full stick tilt)
+            const float posRate   = kAlignPosSteps[alignStepIdx_] * 10.0f * fineMul;
+            const float rotRate   = kAlignRotSteps[alignStepIdx_] * 10.0f * fineMul;
+            const float sclRate   = kAlignSclSteps[alignStepIdx_] * 10.0f * fineMul;
+
+            auto emitAxis = [&](int axis, float delta) {
+                if (std::fabs(delta) < 1e-6f) return;
+                UiCommand cmd{};
+                cmd.type     = wholeScene ? UiCommandType::SCENE_SHIFT : UiCommandType::ALIGN_ADJUST;
+                cmd.intArg   = wholeScene ? 0 : slot;
+                cmd.subArg   = axis;
+                cmd.floatArg = delta;
+                pushCommand(std::move(cmd));
+                consumed = true;
+            };
+
+            const float crx = curve(rx);
+            const float cry = curve(ry);
+            if (crx != 0.0f) emitAxis(0, crx * posRate * dtSec);  // X (Left/Right)
+            if (cry != 0.0f) emitAxis(1, cry * posRate * dtSec);  // Y (Fwd/Back)
+
+            const float trig = rt - lt;
+            if (std::fabs(trig) > 0.06f) {
+                if (rbHeld) emitAxis(3, trig * rotRate * dtSec);  // Rotation
+                else        emitAxis(2, trig * posRate * dtSec);  // Z (Up/Down)
+            }
+
+            // Left Stick X smoothly adjusts highlighted axis row (2=X,3=Y,4=Z,5=Rot,6=Tilt Fwd,7=Tilt Side,8=Scale)
+            if (cursor_ >= 2 && cursor_ <= (wholeScene ? 5 : 8) &&
+                std::fabs(lx) > 0.15f && std::fabs(lx) > std::fabs(ly) * 1.15f) {
+                const int axis = kAlignRowAxis[cursor_ - 2];
+                const float rate = (axis == 3 || axis == 6 || axis == 7) ? rotRate : ((axis == 4) ? sclRate : posRate);
+                emitAxis(axis, curve(lx) * rate * dtSec);
+            }
+            return consumed;
+        }
+
+        // Smooth proportional analog scrolling on slider/value menus via Right Stick X
+        const bool isSliderPanel =
+            (panel_ == UiPanel::BODY_MORPH_MENU   ||
+             panel_ == UiPanel::PHOTO_STUDIO_MENU ||
+             panel_ == UiPanel::SETTINGS_MENU     ||
+             panel_ == UiPanel::APPEARANCE_MENU   ||
+             panel_ == UiPanel::ACTORS_MENU);
+        static float s_sliderAccum = 0.0f;
+        if (!isSliderPanel) {
+            s_sliderAccum = 0.0f;
+            return false;
+        }
+
+        if (std::fabs(rx) > 0.14f && std::fabs(rx) >= std::fabs(ry) * 0.7f) {
+            const float speedMul = lbHeld ? 0.35f : (rbHeld ? 1.8f : 1.0f);
+            const float sign     = (rx >= 0.0f) ? 1.0f : -1.0f;
+            const float mag      = std::pow(std::fabs(rx), 1.6f);
+            // Smooth continuous rate: ~1.5 steps/sec at light tilt up to ~24 steps/sec at full tilt
+            const float stepsPerSec = (1.5f + mag * 22.5f) * speedMul;
+            if ((s_sliderAccum > 0.0f && sign < 0.0f) || (s_sliderAccum < 0.0f && sign > 0.0f)) {
+                s_sliderAccum = 0.0f;
+            }
+            s_sliderAccum += sign * stepsPerSec * dtSec;
+
+            int steps = static_cast<int>(s_sliderAccum);
+            if (steps != 0) {
+                s_sliderAccum -= static_cast<float>(steps);
+                const bool goRight = (steps > 0);
+                const int  n       = std::min(std::abs(steps), 4);
+                for (int i = 0; i < n; ++i) {
+                    switch (panel_) {
+                        case UiPanel::BODY_MORPH_MENU:
+                            handleBodyMorphMenuInputLocked(false, false, !goRight, goRight, false, false, false, false);
+                            break;
+                        case UiPanel::PHOTO_STUDIO_MENU:
+                            handlePhotoStudioMenuInputLocked(false, false, !goRight, goRight, false, false, false, false);
+                            break;
+                        case UiPanel::SETTINGS_MENU:
+                            handleSettingsMenuInputLocked(false, false, !goRight, goRight, false, false, false, false);
+                            break;
+                        case UiPanel::APPEARANCE_MENU:
+                            handleAppearanceMenuInputLocked(false, false, !goRight, goRight, false, false, false, false);
+                            break;
+                        case UiPanel::ACTORS_MENU:
+                            handleActorsMenuInputLocked(false, false, !goRight, goRight, false, false, false, false);
+                            break;
+                        default:
+                            break;
+                    }
+                }
+                consumed = true;
+            }
+        } else {
+            s_sliderAccum = 0.0f;
+        }
+        return consumed;
+    }
+
+    // ---- VISF-Style Quick-Alignment While OSD Menu Is Closed (Gamepad) ----
+    // holdMode == false (Toggle LB+R3): LS X/Y -> X/Y, LT/RT -> Z, RS X -> Rot, RS Y -> Tilt Fwd (single actor),
+    //   D-Pad L/R -> cycle target (All Actors / Actor N), D-Pad U/D -> cycle step, A -> Save, Y -> Reset.
+    // holdMode == true (Hold LB): RS X/Y -> X/Y, LT/RT -> Z (RB+LT/RT -> Rot), D-Pad L/R -> cycle target.
+    bool handleGamepadQuickAlign(float lx, float ly, float rx, float ry,
+                                 float lt, float rt, bool rbHeld, bool holdMode,
+                                 bool dpadLeft, bool dpadRight, bool dpadUp, bool dpadDown,
+                                 bool btnA, bool btnY, float dtSec,
+                                 std::string& outStatus) {
+        if (dtSec <= 0.0f || dtSec > 0.25f) dtSec = 0.016f;
+        std::lock_guard<std::mutex> lk(stateMtx_);
+        if (!view_.sceneActive) return false;
+
+        const int actorCount  = std::max(1, static_cast<int>(view_.alignSlots.size()));
+        const int targetCount = actorCount + 1;  // 0 = All Actors (Scene), 1..N = individual actor
+        alignActorIdx_ = std::clamp(alignActorIdx_, 0, targetCount - 1);
+        alignStepIdx_  = std::clamp(alignStepIdx_, 0, kAlignStepCount - 1);
+
+        bool changed = false;
+        if (dpadLeft || dpadRight) {
+            alignActorIdx_ = (alignActorIdx_ + (dpadRight ? +1 : -1) + targetCount) % targetCount;
+            changed = true;
+        }
+        if (!holdMode && (dpadUp || dpadDown)) {
+            alignStepIdx_ = (alignStepIdx_ + (dpadUp ? +1 : -1) + kAlignStepCount) % kAlignStepCount;
+            changed = true;
+        }
+
+        const bool wholeScene = (alignActorIdx_ == 0);
+        const int  slot       = alignActorIdx_ - 1;
+        const float posRate   = kAlignPosSteps[alignStepIdx_] * 10.0f;
+        const float rotRate   = kAlignRotSteps[alignStepIdx_] * 10.0f;
+
+        auto curve = [](float v) -> float {
+            const float a = std::fabs(v);
+            if (a < 0.08f) return 0.0f;
+            return (v >= 0.0f ? 1.0f : -1.0f) * a * a;
+        };
+        auto emitAxis = [&](int axis, float delta) {
+            if (std::fabs(delta) < 1e-6f) return;
+            UiCommand cmd{};
+            cmd.type     = wholeScene ? UiCommandType::SCENE_SHIFT : UiCommandType::ALIGN_ADJUST;
+            cmd.intArg   = wholeScene ? 0 : slot;
+            cmd.subArg   = axis;
+            cmd.floatArg = delta;
+            pushCommand(std::move(cmd));
+            changed = true;
+        };
+
+        if (holdMode) {
+            const float crx = curve(rx);
+            const float cry = curve(ry);
+            if (crx != 0.0f) emitAxis(0, crx * posRate * dtSec);
+            if (cry != 0.0f) emitAxis(1, cry * posRate * dtSec);
+            const float trig = rt - lt;
+            if (std::fabs(trig) > 0.06f) {
+                if (rbHeld) emitAxis(3, trig * rotRate * dtSec);
+                else        emitAxis(2, trig * posRate * dtSec);
+            }
+        } else {
+            const float clx = curve(lx);
+            const float cly = curve(ly);
+            const float crx = curve(rx);
+            const float cry = curve(ry);
+            if (clx != 0.0f) emitAxis(0, clx * posRate * dtSec);
+            if (cly != 0.0f) emitAxis(1, cly * posRate * dtSec);
+            const float trig = rt - lt;
+            if (std::fabs(trig) > 0.06f) emitAxis(2, trig * posRate * dtSec);
+            if (crx != 0.0f) emitAxis(3, crx * rotRate * dtSec);
+            if (!wholeScene && cry != 0.0f) emitAxis(6, cry * rotRate * dtSec);  // Pitch / Tilt Fwd
+            if (btnA) {
+                pushCommand({UiCommandType::ALIGN_SAVE});
+                changed = true;
+            }
+            if (btnY) {
+                if (wholeScene) pushCommand({UiCommandType::SCENE_SHIFT_RESET});
+                else            pushCommand({UiCommandType::ALIGN_RESET, slot});
+                changed = true;
+            }
+        }
+
+        const bool ru = (i18n::getLang() == i18n::Lang::RU);
+        std::string targetNm;
+        if (wholeScene) {
+            targetNm = ru ? "Вся сцена" : "All Actors";
+        } else if (slot >= 0 && slot < static_cast<int>(view_.actors.size()) &&
+                   !view_.actors[static_cast<size_t>(slot)].label.empty()) {
+            targetNm = view_.actors[static_cast<size_t>(slot)].label;
+        } else {
+            targetNm = (ru ? "Актёр " : "Actor ") + std::to_string(slot + 1);
+        }
+        char buf[220];
+        if (holdMode) {
+            std::snprintf(buf, sizeof(buf),
+                          ru ? "Выравнивание (LB): %s | RS: X/Y | LT/RT: Z | RB+LT/RT: Поворот | D-L/R: Цель"
+                             : "Quick Align (LB): %s | RS: X/Y | LT/RT: Z | RB+LT/RT: Rot | D-L/R: Target",
+                          targetNm.c_str());
+        } else {
+            std::snprintf(buf, sizeof(buf),
+                          ru ? "Выравнивание: %s | LS: X/Y | LT/RT: Z | RS: Поворот | D-L/R: Цель | A: Сохр | LB+R3/B: Выход"
+                             : "Quick Align: %s | LS: X/Y | LT/RT: Z | RS: Rot | D-L/R: Target | A: Save | LB+R3/B: Exit",
+                          targetNm.c_str());
+        }
+        outStatus = buf;
+        return changed;
     }
 
     // ---- Keybind capture bridge (called from the keyboard-handler thread) ----
@@ -1100,6 +1460,18 @@ public:
     bool applyRebindCapture(DWORD vk) {
         std::lock_guard<std::mutex> lk(stateMtx_);
         if (rebindCapture_ < 0 || rebindCapture_ >= kKeybindCount) { rebindCapture_ = -1; return false; }
+        // Guard against accidental menu-navigation / modifier / system key rebinds (e.g. VK_DOWN = 0x28!)
+        switch (vk) {
+            case VK_UP: case VK_DOWN: case VK_LEFT: case VK_RIGHT:
+            case VK_RETURN: case VK_BACK: case VK_TAB:
+            case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
+            case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
+            case VK_MENU: case VK_LMENU: case VK_RMENU:
+            case VK_LWIN: case VK_RWIN: case VK_SNAPSHOT: case VK_CAPITAL:
+                return false;
+            default:
+                break;
+        }
         view_.settings.*(keybindRows()[rebindCapture_].field) = vk;
         rebindCapture_ = -1;
         pushSaveConfigLocked();
@@ -1135,11 +1507,17 @@ public:
         bool        renaming     = false;
         bool        renamingCast = false;
         bool        sceneCompact = false;
-        int         livingTab    = 0;
-        int         serviceLoc   = 0;
         int         photoTab     = 0;
         int         photoActor   = 0;
         int         customLight  = 0;
+        int         wardrobeTab  = 0;
+        int         wardrobeAct  = 0;
+        int         fluidAct     = 0;
+        int         fluidAmt     = 0;
+        int         seqEdit      = kSeqEditNone;
+        int         seqDelIdx    = -1;
+        ULONGLONG   seqDelMs     = 0;
+        int         searchQueueT = kSeqEditNone;
         char        renameBuf[kRenameBufCap] = {};
 
         {
@@ -1174,11 +1552,17 @@ public:
             renaming      = renamingSaved_;
             renamingCast  = renamingCastPreset_;
             sceneCompact  = sceneMenuCompact_;
-            livingTab     = livingWorldTab_;
-            serviceLoc    = serviceLocPref_;
             photoTab      = photoStudioTab_;
             photoActor    = photoActorIdx_;
             customLight   = photoLightSlot_;
+            wardrobeTab   = wardrobeTab_;
+            wardrobeAct   = wardrobeActorIdx_;
+            fluidAct      = fluidActorIdx_;
+            fluidAmt      = fluidAmount_;
+            seqEdit       = seqEditIdx_;
+            seqDelIdx     = seqDelConfirmIdx_;
+            seqDelMs      = seqDelConfirmMs_;
+            searchQueueT  = searchQueueTarget_;
             std::memcpy(renameBuf, renameBuf_, sizeof(renameBuf));
         }
 
@@ -1188,6 +1572,8 @@ public:
              curPanel == UiPanel::BODY_MORPH_MENU ||
              curPanel == UiPanel::ACTORS_MENU ||
              curPanel == UiPanel::ALIGN_MENU ||
+             curPanel == UiPanel::WARDROBE_MENU ||
+             curPanel == UiPanel::FLUIDS_MENU ||
              (curPanel == UiPanel::PHOTO_STUDIO_MENU && photoTab == 0))) {
             std::lock_guard<std::mutex> lk(headMarkerMtx_);
             hm = headMarker_;
@@ -1226,7 +1612,7 @@ public:
                 break;
             case UiPanel::SEARCH_MENU:
                 drawSearchMenu(st, cursor, scroll, searchCat, searchPack, searchQ, searchQLen, searchType, nowMs,
-                               searchStg, searchExp);
+                               searchStg, searchExp, searchQueueT);
                 break;
             case UiPanel::FURNITURE_MENU:
                 drawFurnitureMenu(st, cursor, scroll);
@@ -1247,11 +1633,17 @@ public:
                 drawActorsMenu(st, cursor, scroll, actorsTarget, savedIdx, castPresetIdx,
                                renaming, renamingCast, renameBuf, nowMs);
                 break;
-            case UiPanel::LIVING_WORLD_MENU:
-                drawLivingWorldMenu(st, cursor, scroll, livingTab, serviceLoc);
-                break;
             case UiPanel::PHOTO_STUDIO_MENU:
                 drawPhotoStudioMenu(st, cursor, scroll, photoTab, photoActor, customLight);
+                break;
+            case UiPanel::SEQUENCES_MENU:
+                drawSequencesMenu(st, cursor, scroll, seqEdit, seqDelIdx, seqDelMs, nowMs);
+                break;
+            case UiPanel::WARDROBE_MENU:
+                drawWardrobeMenu(st, cursor, scroll, wardrobeTab, wardrobeAct);
+                break;
+            case UiPanel::FLUIDS_MENU:
+                drawFluidsMenu(st, cursor, scroll, fluidAct, fluidAmt);
                 break;
             default:
                 break;
@@ -1265,9 +1657,12 @@ public:
     }
 
 private:
-    static constexpr float kAlignPosSteps[4] = {0.005f, 0.01f, 0.05f, 0.10f};
-    static constexpr float kAlignRotSteps[4] = {1.0f,   5.0f,  15.0f, 30.0f};
-    static constexpr float kAlignSclSteps[4] = {0.005f, 0.01f, 0.02f, 0.05f};
+    static constexpr int   kAlignStepCount = 6;
+    static constexpr float kAlignPosSteps[kAlignStepCount] = {0.005f, 0.01f, 0.05f, 0.10f, 0.25f, 0.50f};
+    // ALIGN_MENU rows 2..8 (one actor) -> ALIGN_ADJUST axis: X, Y, Z, Rot, Tilt Fwd, Tilt Side, Scale
+    static constexpr int   kAlignRowAxis[7] = {0, 1, 2, 3, 6, 7, 4};
+    static constexpr float kAlignRotSteps[kAlignStepCount] = {1.0f,   5.0f,  15.0f, 30.0f, 45.0f, 90.0f};
+    static constexpr float kAlignSclSteps[kAlignStepCount] = {0.005f, 0.01f, 0.02f, 0.05f, 0.05f, 0.10f};
     static constexpr int   kSceneQuickActionCount = 17;
     static constexpr int   kSearchQueryCap        = 64;
     static constexpr int   kSearchQueryMaxLen     = kSearchQueryCap - 1;
@@ -1287,9 +1682,14 @@ private:
         FloatDeg,     // e.g. 55°
         FloatRate,    // e.g. 0.35/s
         FloatRawPct,  // 0..100 stored as %, shown as %
-        IntCount,     // e.g. 1..3
-        IntDollars,   // e.g. $200
-        AftercareEnum,// 0..4 AftercareMode
+        IntAutoCount, // 0 = Auto, 1..N = explicit integer count
+        VoicePackFemale,
+        VoicePackMale,
+        GamepadMenuChord,
+        GamepadEndScene,
+        GamepadSpeedBind,
+        GamepadActionBind,
+        GamepadQuickAlign,
     };
 
     struct SettingItemDesc {
@@ -1300,17 +1700,14 @@ private:
         float                minVal;
         float                maxVal;
         float                step;
-        int   OStimConfig::* iField     = nullptr;
-        const char*          customRu   = nullptr;
-        const char*          customEn   = nullptr;
-        const char*          customDescRu = nullptr;
-        const char*          customDescEn = nullptr;
+        int   OStimConfig::* iField = nullptr;
     };
 
     static const SettingItemDesc* settingsTabItems(SettingsTab tab, int& outCount) {
         using i18n::Str;
         static const SettingItemDesc kGeneral[] = {
             {Str::SetLanguage,         SettingKind::Language,    nullptr,                               nullptr, 0.0f, 0.0f, 0.0f},
+            {Str::SetAutoSpeedControl, SettingKind::Bool,        &OStimConfig::autoSpeedControl,        nullptr, 0.0f, 0.0f, 0.0f},
             {Str::SetResetPosOnEnd,    SettingKind::Bool,        &OStimConfig::resetPositionOnEnd,      nullptr, 0.0f, 0.0f, 0.0f},
             {Str::SetAutoScaleActors,  SettingKind::Bool,        &OStimConfig::autoScaleActors,         nullptr, 0.0f, 0.0f, 0.0f},
             {Str::SetContactIK,        SettingKind::Bool,        &OStimConfig::enableContactIK,         nullptr, 0.0f, 0.0f, 0.0f},
@@ -1324,6 +1721,7 @@ private:
             {Str::SetNpcSearchRadius,  SettingKind::FloatMeters, nullptr, &OStimConfig::npcSearchRadius,         4.0f, 40.0f, 2.0f},
             {Str::SetFurnSearchRadius, SettingKind::FloatMeters, nullptr, &OStimConfig::furnitureSearchRadius,   2.0f, 20.0f, 1.0f},
             {Str::SetAutoUseFurniture, SettingKind::Bool,        &OStimConfig::autoUseFurniture,        nullptr, 0.0f, 0.0f, 0.0f},
+            {Str::SetSuppressWanted,   SettingKind::Bool,        &OStimConfig::suppressWantedInScene,   nullptr, 0.0f, 0.0f, 0.0f},
             {Str::SetPenetrationAim,   SettingKind::Bool,        &OStimConfig::enablePenetrationAim,    nullptr, 0.0f, 0.0f, 0.0f},
             {Str::SetMaxPartnerScale,  SettingKind::FloatPct,    nullptr, &OStimConfig::maxPartnerScaleChange,   0.0f, 0.25f, 0.01f},
         };
@@ -1342,8 +1740,8 @@ private:
             {Str::SetBlushStrength,    SettingKind::FloatMult,   nullptr, &OStimConfig::blushStrength,           0.0f,  2.0f, 0.1f},
         };
         static const SettingItemDesc kOrgasm[] = {
-            {Str::SetMaleExcMult,      SettingKind::FloatMult,   nullptr, &OStimConfig::maleExcitementMult,      0.1f,  5.0f, 0.1f},
-            {Str::SetFemaleExcMult,    SettingKind::FloatMult,   nullptr, &OStimConfig::femaleExcitementMult,    0.1f,  5.0f, 0.1f},
+            {Str::SetMaleExcMult,      SettingKind::FloatMult,   nullptr, &OStimConfig::maleExcitementMult,      0.0f,  5.0f, 0.1f},
+            {Str::SetFemaleExcMult,    SettingKind::FloatMult,   nullptr, &OStimConfig::femaleExcitementMult,    0.0f,  5.0f, 0.1f},
             {Str::SetExcDecayRate,     SettingKind::FloatRate,   nullptr, &OStimConfig::excitementDecayRate,     0.0f,  5.0f, 0.05f},
             {Str::SetPostOrgasmExc,    SettingKind::FloatRawPct, nullptr, &OStimConfig::postOrgasmExcitement,    0.0f, 80.0f, 5.0f},
             {Str::SetClimaxDuration,   SettingKind::FloatSec,    nullptr, &OStimConfig::climaxDurationSec,       1.0f, 20.0f, 0.5f},
@@ -1355,6 +1753,17 @@ private:
             {Str::SetCumEffects,       SettingKind::Bool,        &OStimConfig::enableCumEffects,        nullptr, 0.0f, 0.0f, 0.0f},
             {Str::SetCumDecals,        SettingKind::Bool,        &OStimConfig::enableCumDecals,         nullptr, 0.0f, 0.0f, 0.0f},
             {Str::SetCumStrength,      SettingKind::FloatMult,   nullptr, &OStimConfig::cumStrength,             0.0f,  2.0f, 0.1f},
+            {Str::SetCumJetIntensity,  SettingKind::FloatMult,   nullptr, &OStimConfig::cumJetIntensity,         0.2f,  2.5f, 0.1f},
+            {Str::SetCumSprayHeight,   SettingKind::FloatDeg,    nullptr, &OStimConfig::cumSprayHeightDeg,     -60.0f, 60.0f, 5.0f},
+            {Str::SetCumSpraySide,     SettingKind::FloatDeg,    nullptr, &OStimConfig::cumSpraySideDeg,       -60.0f, 60.0f, 5.0f},
+            {Str::SetCumSprayWidth,    SettingKind::FloatDeg,    nullptr, &OStimConfig::cumSprayWidthDeg,        0.0f, 45.0f, 5.0f},
+            {Str::SetCumColorRed, SettingKind::FloatPct, nullptr, &OStimConfig::cumColorRed, 0.0f, 1.5f, 0.05f},
+            {Str::SetCumColorGreen, SettingKind::FloatPct, nullptr, &OStimConfig::cumColorGreen, 0.0f, 1.5f, 0.05f},
+            {Str::SetCumColorBlue, SettingKind::FloatPct, nullptr, &OStimConfig::cumColorBlue, 0.0f, 1.5f, 0.05f},
+            {Str::SetCumOpacity, SettingKind::FloatPct, nullptr, &OStimConfig::cumOpacity, 0.1f, 3.0f, 0.1f},
+            {Str::SetCumThickness, SettingKind::FloatPct, nullptr, &OStimConfig::cumThickness, 0.2f, 3.0f, 0.1f},
+            {Str::SetCumViscosity, SettingKind::FloatPct, nullptr, &OStimConfig::cumViscosity, 0.25f, 4.0f, 0.25f},
+            {Str::SetCumSpurtCount,    SettingKind::IntAutoCount,nullptr, nullptr,                               0.0f, 15.0f, 1.0f, &OStimConfig::cumSpurtCount},
             {Str::SetCumDuration,      SettingKind::FloatSec,    nullptr, &OStimConfig::cumDurationSec,         30.0f,600.0f,15.0f},
             {Str::SetInflation,        SettingKind::Bool,        &OStimConfig::enableInflation,         nullptr, 0.0f, 0.0f, 0.0f},
             {Str::SetInflationStrength,SettingKind::FloatMult,   nullptr, &OStimConfig::inflationStrength,       0.0f,  2.0f, 0.1f},
@@ -1365,6 +1774,9 @@ private:
         static const SettingItemDesc kAutoMode[] = {
             {Str::SetAutoModeDefault,  SettingKind::Bool,        &OStimConfig::enableAutoModeDefault,   nullptr, 0.0f, 0.0f, 0.0f},
             {Str::SetAutoSpeedControl, SettingKind::Bool,        &OStimConfig::autoSpeedControl,        nullptr, 0.0f, 0.0f, 0.0f},
+            {Str::SetAutoNextStage,    SettingKind::Bool,        &OStimConfig::autoNextStage,           nullptr, 0.0f, 0.0f, 0.0f},
+            {Str::SetAutoNextLoops,    SettingKind::IntAutoCount,nullptr, nullptr,                               1.0f, 10.0f, 1.0f, &OStimConfig::autoNextLoops},
+            {Str::SetTransitionBlend,  SettingKind::FloatSec,    nullptr, &OStimConfig::transitionBlendSec,      0.0f,  1.5f, 0.1f},
             {Str::SetAutoAnimDur,      SettingKind::FloatSec,    nullptr, &OStimConfig::autoModeAnimDurationSec,     5.0f, 90.0f, 2.0f},
             {Str::SetAutoForeplayThresh,SettingKind::FloatRawPct,nullptr, &OStimConfig::autoModeForeplayThreshold,  10.0f, 90.0f, 5.0f},
             {Str::SetAutoForeplayDur,  SettingKind::FloatSec,    nullptr, &OStimConfig::autoModeForeplayDurationSec, 4.0f, 90.0f, 2.0f},
@@ -1372,16 +1784,22 @@ private:
             {Str::SetAutoPulloutThresh,SettingKind::FloatRawPct, nullptr, &OStimConfig::autoModePulloutThreshold,   50.0f, 98.0f, 2.0f},
         };
         static const SettingItemDesc kAudioFacial[] = {
-            {Str::SetEnableAudio,      SettingKind::Bool,        &OStimConfig::enableAudio,             nullptr, 0.0f, 0.0f, 0.0f},
-            {Str::SetAudioVolume,      SettingKind::FloatPct,    nullptr, &OStimConfig::audioVolume,             0.0f,  1.0f, 0.05f},
-            {Str::SetMoanVolume,       SettingKind::FloatPct,    nullptr, &OStimConfig::moanVolume,              0.0f,  1.0f, 0.05f},
-            {Str::SetSfxVolume,        SettingKind::FloatPct,    nullptr, &OStimConfig::sfxVolume,               0.0f,  1.0f, 0.05f},
-            {Str::SetMoanInterval,     SettingKind::FloatMult,   nullptr, &OStimConfig::moanIntervalScale,       0.3f,  3.0f, 0.1f},
-            {Str::SetStrokeFoley,      SettingKind::Bool,        &OStimConfig::enableStrokeFoley,       nullptr, 0.0f, 0.0f, 0.0f},
-            {Str::SetEnableFacial,     SettingKind::Bool,        &OStimConfig::enableFacial,            nullptr, 0.0f, 0.0f, 0.0f},
-            {Str::SetUseNativeMood,    SettingKind::Bool,        &OStimConfig::useNativeMood,           nullptr, 0.0f, 0.0f, 0.0f},
-            {Str::SetFacialIntensity,  SettingKind::FloatPct,    nullptr, &OStimConfig::facialIntensity,         0.2f,  1.5f, 0.1f},
-            {Str::SetAutoEyeContact,   SettingKind::Bool,        &OStimConfig::enableAutoEyeContact,    nullptr, 0.0f, 0.0f, 0.0f},
+            {Str::SetEnableAudio,      SettingKind::Bool,            &OStimConfig::enableAudio,             nullptr, 0.0f, 0.0f, 0.0f},
+            {Str::SetAudioVolume,      SettingKind::FloatPct,        nullptr, &OStimConfig::audioVolume,             0.0f,  1.0f, 0.05f},
+            {Str::SetMoanVolume,         SettingKind::FloatPct,        nullptr, &OStimConfig::moanVolume,              0.0f,  1.0f, 0.05f},
+            {Str::SetFemaleVoiceVolume,  SettingKind::FloatPct,        nullptr, &OStimConfig::femaleVoiceVolume,       0.0f,  1.0f, 0.05f},
+            {Str::SetMaleVoiceVolume,    SettingKind::FloatPct,        nullptr, &OStimConfig::maleVoiceVolume,         0.0f,  1.0f, 0.05f},
+            {Str::SetSfxVolume,          SettingKind::FloatPct,        nullptr, &OStimConfig::sfxVolume,               0.0f,  1.0f, 0.05f},
+            {Str::SetMoanInterval,     SettingKind::FloatMult,       nullptr, &OStimConfig::moanIntervalScale,       0.3f,  3.0f, 0.1f},
+            {Str::SetStrokeFoley,      SettingKind::Bool,            &OStimConfig::enableStrokeFoley,       nullptr, 0.0f, 0.0f, 0.0f},
+            {Str::SetVoicePackFemale,  SettingKind::VoicePackFemale, nullptr, nullptr,                               0.0f, 0.0f, 0.0f},
+            {Str::SetVoicePackMale,    SettingKind::VoicePackMale,   nullptr, nullptr,                               0.0f, 0.0f, 0.0f},
+            {Str::SetEnableFacial,     SettingKind::Bool,            &OStimConfig::enableFacial,            nullptr, 0.0f, 0.0f, 0.0f},
+            {Str::SetUseNativeMood,    SettingKind::Bool,            &OStimConfig::useNativeMood,           nullptr, 0.0f, 0.0f, 0.0f},
+            {Str::SetFacialIntensity,  SettingKind::FloatPct,        nullptr, &OStimConfig::facialIntensity,         0.2f,  1.5f, 0.1f},
+            {Str::SetAutoEyeContact,   SettingKind::Bool,            &OStimConfig::enableAutoEyeContact,    nullptr, 0.0f, 0.0f, 0.0f},
+            {Str::SetAudioLipSync,     SettingKind::Bool,            &OStimConfig::enableAudioLipSync,      nullptr, 0.0f, 0.0f, 0.0f},
+            {Str::SetLipSyncStrength,  SettingKind::FloatMult,       nullptr, &OStimConfig::lipSyncStrength,         0.2f,  2.0f, 0.1f},
         };
         static const SettingItemDesc kCameraHud[] = {
             {Str::SetFreeCamAutoStart, SettingKind::Bool,        &OStimConfig::freeCamAutoOnStart,      nullptr, 0.0f, 0.0f, 0.0f},
@@ -1397,64 +1815,22 @@ private:
             {Str::SetMatchBarColor,    SettingKind::Bool,        &OStimConfig::matchBarColorToGender,   nullptr, 0.0f, 0.0f, 0.0f},
             {Str::SetShowKeyHints,     SettingKind::Bool,        &OStimConfig::showKeyHints,            nullptr, 0.0f, 0.0f, 0.0f},
         };
-        static const SettingItemDesc kLivingWorld[] = {
-            {Str::SetLanguage, SettingKind::Bool,          &OStimConfig::enableBgNpcScenes,     nullptr, 0.0f, 0.0f, 0.0f, nullptr,
-             "Фоновые сцены NPC (ONights)", "Autonomous NPC Scenes",
-             "NPC сами начинают фоновые сцены рядом в городе, клубах и отелях.", "NPCs autonomously start background scenes nearby."},
-            {Str::SetLanguage, SettingKind::IntCount,      nullptr, nullptr, 1.0f, 3.0f, 1.0f, &OStimConfig::bgNpcMaxThreads,
-             "Макс. фоновых потоков", "Max Background Threads",
-             "Сколько параллельных пар NPC могут быть активны одновременно (1..3).", "Max concurrent background NPC couples (1..3)."},
-            {Str::SetLanguage, SettingKind::FloatSec,      nullptr, &OStimConfig::bgNpcSpawnIntervalSec, 10.0f, 300.0f, 5.0f, nullptr,
-             "Интервал фоновых сцен", "BG Scene Check Interval",
-             "Как часто проверяется запуск новой фоновой сцены NPC.", "Seconds between autonomous NPC scene checks."},
-            {Str::SetLanguage, SettingKind::FloatMeters,   nullptr, &OStimConfig::bgNpcSearchRadius, 8.0f, 45.0f, 2.0f, nullptr,
-             "Радиус поиска NPC (фон)", "BG NPC Search Radius",
-             "Радиус поиска пар NPC для фоновых сцен вокруг игрока.", "Radius to search for background NPC pairs."},
-            {Str::SetLanguage, SettingKind::Bool,          &OStimConfig::enableSocialReactions, nullptr, 0.0f, 0.0f, 0.0f, nullptr,
-             "Реакции прохожих (OCrime)", "Bystander Reactions",
-             "Прохожие смотрят, снимают на телефон, уходят или вызывают полицию.", "Bystanders watch, film on phones, leave, or call police."},
-            {Str::SetLanguage, SettingKind::Bool,          &OStimConfig::privateMode,           nullptr, 0.0f, 0.0f, 0.0f, nullptr,
-             "Приватный режим (без свидетелей)", "Private Mode (Ignore NPCs)",
-             "Отключает реакции прохожих и полицию в любых локациях.", "Disables bystander reactions and police reports everywhere."},
-            {Str::SetLanguage, SettingKind::Bool,          &OStimConfig::enablePoliceCrime,     nullptr, 0.0f, 0.0f, 0.0f, nullptr,
-             "Розыск и штрафы полиции", "Police Wanted & Fines",
-             "Жалобы свидетелей в людных местах дают звезду розыска и штраф.", "Witness reports in public grant wanted stars and fines."},
-            {Str::SetLanguage, SettingKind::IntDollars,    nullptr, nullptr, 0.0f, 2000.0f, 50.0f, &OStimConfig::publicFineAmount,
-             "Штраф за обществ. место", "Public Indecency Fine",
-             "Сумма штрафа при жалобе свидетелей в общественном месте.", "Cash fine deducted on public indecency report."},
-            {Str::SetLanguage, SettingKind::Bool,          &OStimConfig::enableAftercare,       nullptr, 0.0f, 0.0f, 0.0f, nullptr,
-             "Пост-сцена (Aftercare)", "Post-Scene Aftercare",
-             "Плавный переход в объятия/отдых при завершении сцены (2-й End пропускает).", "Smooth cuddle/rest transition on scene end (2nd End skips)."},
-            {Str::SetLanguage, SettingKind::AftercareEnum, nullptr, nullptr, 0.0f, 4.0f, 1.0f, &OStimConfig::aftercareMode,
-             "Режим пост-сцены", "Aftercare Mode",
-             "Авто, Объятия, Сон/Отдых, Перекур/Релакс или Плавное одевание.", "Auto, Cuddle, Rest/Sleep, Smoke/Relax, or Gentle Redress."},
-            {Str::SetLanguage, SettingKind::FloatSec,      nullptr, &OStimConfig::aftercareDurationSec, 2.5f, 30.0f, 1.0f, nullptr,
-             "Длительность Aftercare", "Aftercare Duration",
-             "Сколько секунд длится спокойный отдых перед выходом из сцены.", "Duration of post-scene aftercare before actor release."},
-            {Str::SetLanguage, SettingKind::Bool,          &OStimConfig::enableRomanceSystem,   nullptr, 0.0f, 0.0f, 0.0f, nullptr,
-             "Романтика и отношения", "Romance & Affinity",
-             "Постоянная шкала отношений с каждым NPC, флирт, подарки и память.", "Persistent per-NPC affinity, lovers, flirts, and memory."},
-            {Str::SetLanguage, SettingKind::Bool,          &OStimConfig::enableEconomyServices, nullptr, 0.0f, 0.0f, 0.0f, nullptr,
-             "Экономика и эскорт", "Escort & Hire Economy",
-             "Возможность нанимать NPC за деньги или зарабатывать самому.", "Hire NPCs for cash or earn cash as escort."},
-            {Str::SetLanguage, SettingKind::Bool,          &OStimConfig::enablePrivateArchive,  nullptr, 0.0f, 0.0f, 0.0f, nullptr,
-             "Личный архив и дневник", "Private Archive & Diary",
-             "Ведёт статистику сцен, любимых поз, партнёров и журнал встреч.", "Tracks lifetime stats, favorite poses, and encounter diary."},
-            {Str::SetLanguage, SettingKind::Bool,          &OStimConfig::archiveAutoScreenshot, nullptr, 0.0f, 0.0f, 0.0f, nullptr,
-             "Авто-скриншот на память", "Auto Memory Screenshot",
-             "Сохраняет скриншот в archive_shots/ при оргазме.", "Captures memory screenshot in archive_shots/ on climax."},
-            {Str::SetLanguage, SettingKind::Bool,          &OStimConfig::enableAutoStrapon,     nullptr, 0.0f, 0.0f, 0.0f, nullptr,
-             "Авто-страпон (F+F / OEquip)", "Auto-Equip Strapon (F+F)",
-             "Автоматически экипирует страпон женскому актёру в активной роли.", "Auto-equips strapon for female actors in penetrating roles."},
-            {Str::SetLanguage, SettingKind::Bool,          &OStimConfig::enableSceneProps,      nullptr, 0.0f, 0.0f, 0.0f, nullptr,
-             "Пропы и аксессуары по тегам", "Tag-Driven Scene Props",
-             "Прикрепляет игрушки/наручники/сигареты по тегам сцены и убирает в конце.", "Attaches toys/cuffs/props by scene tags with clean removal."},
-            {Str::SetLanguage, SettingKind::Bool,          &OStimConfig::enableVehicleRocking,  nullptr, 0.0f, 0.0f, 0.0f, nullptr,
-             "Раскачивание подвески авто", "Vehicle Suspension Rocking",
-             "Ритмичное покачивание машины в такт скорости сцены и оргазма.", "Rhythmic vehicle rocking synced to scene speed & climax."},
-            {Str::SetLanguage, SettingKind::FloatMult,     nullptr, &OStimConfig::vehicleRockingStrength, 0.0f, 2.0f, 0.1f, nullptr,
-             "Сила раскачивания авто", "Vehicle Rocking Strength",
-             "Множитель амплитуды раскачивания подвески автомобиля.", "Amplitude multiplier for vehicle suspension rocking."},
+        static const SettingItemDesc kGamepad[] = {
+            {Str::SetGamepadEnabled,        SettingKind::Bool,              &OStimConfig::gamepadEnabled,          nullptr, 0.0f, 0.0f, 0.0f},
+            {Str::SetGamepadStickSens,      SettingKind::FloatMult,         nullptr, &OStimConfig::gamepadStickSensitivity, 0.25f, 3.0f, 0.1f},
+            {Str::SetGamepadDeadzone,       SettingKind::FloatMult,         nullptr, &OStimConfig::gamepadDeadzone,         0.25f, 2.0f, 0.1f},
+            {Str::SetGamepadInvertY,        SettingKind::Bool,              &OStimConfig::gamepadInvertY,          nullptr, 0.0f, 0.0f, 0.0f},
+            {Str::SetGamepadMenuChord,      SettingKind::GamepadMenuChord,  nullptr, nullptr, 0.0f, 0.0f, 1.0f, &OStimConfig::gamepadMenuChord},
+            {Str::SetGamepadEndScene,       SettingKind::GamepadEndScene,   nullptr, nullptr, 0.0f, 0.0f, 1.0f, &OStimConfig::gamepadEndSceneBind},
+            {Str::SetGamepadBindSpeed,      SettingKind::GamepadSpeedBind,  nullptr, nullptr, 0.0f, 0.0f, 1.0f, &OStimConfig::gamepadBindSpeed},
+            {Str::SetGamepadBindAutoMode,   SettingKind::GamepadActionBind, nullptr, nullptr, 0.0f, 0.0f, 1.0f, &OStimConfig::gamepadBindAutoMode},
+            {Str::SetGamepadBindPullout,    SettingKind::GamepadActionBind, nullptr, nullptr, 0.0f, 0.0f, 1.0f, &OStimConfig::gamepadBindPullout},
+            {Str::SetGamepadBindFreeCam,    SettingKind::GamepadActionBind, nullptr, nullptr, 0.0f, 0.0f, 1.0f, &OStimConfig::gamepadBindFreeCam},
+            {Str::SetGamepadBindCineCam,    SettingKind::GamepadActionBind, nullptr, nullptr, 0.0f, 0.0f, 1.0f, &OStimConfig::gamepadBindCineCam},
+            {Str::SetGamepadBindSwapRoles,  SettingKind::GamepadActionBind, nullptr, nullptr, 0.0f, 0.0f, 1.0f, &OStimConfig::gamepadBindSwapRoles},
+            {Str::SetGamepadBindSearchMenu, SettingKind::GamepadActionBind, nullptr, nullptr, 0.0f, 0.0f, 1.0f, &OStimConfig::gamepadBindSearchMenu},
+            {Str::SetGamepadBindToggleHud,  SettingKind::GamepadActionBind, nullptr, nullptr, 0.0f, 0.0f, 1.0f, &OStimConfig::gamepadBindToggleHud},
+            {Str::SetGamepadQuickAlign,     SettingKind::GamepadQuickAlign, nullptr, nullptr, 0.0f, 0.0f, 1.0f, &OStimConfig::gamepadQuickAlignMode},
         };
 
         switch (tab) {
@@ -1464,7 +1840,7 @@ private:
             case SettingsTab::AUTOMODE:     outCount = static_cast<int>(sizeof(kAutoMode) / sizeof(kAutoMode[0]));         return kAutoMode;
             case SettingsTab::AUDIO_FACIAL: outCount = static_cast<int>(sizeof(kAudioFacial) / sizeof(kAudioFacial[0]));   return kAudioFacial;
             case SettingsTab::CAMERA_HUD:   outCount = static_cast<int>(sizeof(kCameraHud) / sizeof(kCameraHud[0]));       return kCameraHud;
-            case SettingsTab::LIVING_WORLD: outCount = static_cast<int>(sizeof(kLivingWorld) / sizeof(kLivingWorld[0]));   return kLivingWorld;
+            case SettingsTab::GAMEPAD:      outCount = static_cast<int>(sizeof(kGamepad) / sizeof(kGamepad[0]));           return kGamepad;
             default:                        outCount = static_cast<int>(sizeof(kGeneral) / sizeof(kGeneral[0]));           return kGeneral;
         }
     }
@@ -1650,11 +2026,18 @@ private:
     }
 
     // Moves cursor normally, or jumps between divider-separated sections when Shift is held.
+    // In the last section Shift+Down jumps to the very end (total - 1); in the first section
+    // Shift+Up jumps to the very beginning (0).
     static void stepCursorSection(int& cursor, int& scroll, int total, bool up, bool down,
                                   bool shiftDown, const int* secStarts, int secCount) {
         if (total <= 0) return;
-        if (!shiftDown || (!up && !down) || secStarts == nullptr || secCount < 2) {
+        if (!shiftDown || (!up && !down)) {
             stepCursor(cursor, scroll, total, up, down);
+            return;
+        }
+        if (secStarts == nullptr || secCount < 2) {
+            cursor = down ? (total - 1) : 0;
+            clampScroll(cursor, scroll, total);
             return;
         }
         int curSec = 0;
@@ -1664,9 +2047,19 @@ private:
                 break;
             }
         }
-        if (down) curSec = (curSec + 1) % secCount;
-        else if (up) curSec = (curSec - 1 + secCount) % secCount;
-        cursor = std::clamp(secStarts[curSec], 0, total - 1);
+        if (down) {
+            if (curSec >= secCount - 1) {
+                cursor = total - 1;
+            } else {
+                cursor = std::clamp(secStarts[curSec + 1], 0, total - 1);
+            }
+        } else if (up) {
+            if (curSec <= 0) {
+                cursor = 0;
+            } else {
+                cursor = std::clamp(secStarts[curSec - 1], 0, total - 1);
+            }
+        }
         clampScroll(cursor, scroll, total);
     }
 
@@ -1739,6 +2132,21 @@ private:
     // long forms. If expandedIdx is the first scene of an ordered sequence, the whole sequence follows it in order
     // whatever the filters, and its other scenes are not listed anywhere else. outMatched receives the number of
     // scenes that pass the filters (each once, however the list is unfolded).
+    static const SequenceEntryView* queueTargetView(const UiViewState& st, int targetIdx) {
+        if (targetIdx == kSeqEditDraft) return &st.seqDraft;
+        if (targetIdx >= 0 && st.sequences && targetIdx < static_cast<int>(st.sequences->size())) {
+            return &(*st.sequences)[static_cast<size_t>(targetIdx)];
+        }
+        return nullptr;
+    }
+
+    static int queueForceActorCount(const UiViewState& st, int targetIdx) {
+        if (const SequenceEntryView* q = queueTargetView(st, targetIdx)) {
+            if (q->actorCount > 0) return q->actorCount;
+        }
+        return 0;
+    }
+
     static std::vector<const SceneEntryView*> filterScenes(const UiViewState& st,
                                                            SceneCategory cat,
                                                            int packIdx,
@@ -1746,14 +2154,17 @@ private:
                                                            int queryLen = 0,
                                                            SceneStage stage = SceneStage::ALL,
                                                            int expandedIdx = -1,
-                                                           int* outMatched = nullptr) {
+                                                           int* outMatched = nullptr,
+                                                           int forceActorCount = 0) {
         if (outMatched != nullptr) *outMatched = 0;
         std::vector<const SceneEntryView*> out;
         if (!st.allScenes || st.allScenes->empty()) return out;
         const std::vector<SceneEntryView>& all = *st.allScenes;
         const int n = static_cast<int>(all.size());
         const uint32_t bit = (cat == SceneCategory::ALL) ? 0u : (1u << static_cast<uint8_t>(cat));
-        const int targetActors = (cat == SceneCategory::SOLO) ? 1 : (st.sceneActive ? st.actorCount : 0);
+        const int targetActors = (forceActorCount > 0)
+                                     ? forceActorCount
+                                     : ((cat == SceneCategory::SOLO) ? 1 : (st.sceneActive ? st.actorCount : 0));
         const bool hasQuery = (query != nullptr && queryLen > 0);
         scene_search::QueryWord words[scene_search::kMaxQueryWords];
         const int nWords = hasQuery ? scene_search::parseQuery(query, queryLen, words, scene_search::kMaxQueryWords)
@@ -1765,6 +2176,7 @@ private:
         for (int i = 0; i < n; ++i) {
             const SceneEntryView& sc = all[static_cast<size_t>(i)];
             if (packIdx > 0 && sc.packIndex != packIdx) continue;
+            if (forceActorCount > 0 && sc.actorCount != forceActorCount) continue;
             if (cat == SceneCategory::SOLO) {
                 if (sc.actorCount != 1) continue;
             } else {
@@ -1798,8 +2210,11 @@ private:
     }
 
     std::vector<const SceneEntryView*> filterSearchRowsLocked() const {
+        const int forceActors = (searchQueueTarget_ != kSeqEditNone)
+                                    ? queueForceActorCount(view_, searchQueueTarget_)
+                                    : 0;
         return filterScenes(view_, searchCategory_, searchPackIdx_, searchQuery_, searchQueryLen_,
-                            searchStage_, searchExpandedIdx_);
+                            searchStage_, searchExpandedIdx_, nullptr, forceActors);
     }
 
     void resetSearchListLocked() {
@@ -1878,9 +2293,13 @@ private:
             } else if (panel_ == UiPanel::ACTORS_MENU) {
                 hi = std::clamp(actorsMenuTargetIdx_, 0, n - 1);
             } else if (panel_ == UiPanel::ALIGN_MENU) {
-                hi = std::clamp(alignActorIdx_, 0, n - 1);
+                hi = (alignActorIdx_ > 0) ? std::clamp(alignActorIdx_ - 1, 0, n - 1) : -1;
             } else if (panel_ == UiPanel::PHOTO_STUDIO_MENU && photoStudioTab_ == 0) {
                 hi = std::clamp(photoActorIdx_, 0, n - 1);
+            } else if (panel_ == UiPanel::WARDROBE_MENU) {
+                hi = std::clamp(wardrobeActorIdx_, 0, n - 1);
+            } else if (panel_ == UiPanel::FLUIDS_MENU) {
+                hi = std::clamp(fluidActorIdx_, 0, n - 1);
             }
         }
         highlightedActorIdx_.store(hi, std::memory_order_relaxed);
@@ -1906,6 +2325,12 @@ private:
     void setPanelLocked(UiPanel p) {
         leaveSearchPanelLocked();
         setRenamingSavedLocked(false);
+        if (p != UiPanel::SEARCH_MENU) {
+            searchQueueTarget_ = kSeqEditNone;
+        }
+        if (p != UiPanel::SEQUENCES_MENU) {
+            seqEditIdx_ = kSeqEditNone;
+        }
         panel_ = p;
         if (p == UiPanel::SEARCH_MENU) {
             cursor_ = searchCursor_;
@@ -1919,7 +2344,8 @@ private:
             scroll_ = 0;
         }
         if (p == UiPanel::ALIGN_MENU) {
-            if (alignActorIdx_ >= static_cast<int>(view_.alignSlots.size())) {
+            const int maxTarget = static_cast<int>(view_.alignSlots.size());
+            if (alignActorIdx_ < 0 || alignActorIdx_ > maxTarget) {
                 alignActorIdx_ = 0;
             }
         }
@@ -1979,17 +2405,17 @@ private:
                 setPanelLocked(UiPanel::SEARCH_MENU);
                 break;
             case 5:
+                setPanelLocked(UiPanel::SEQUENCES_MENU);
+                break;
+            case 6:
                 pushCommand({UiCommandType::SCAN_FURNITURE});
                 setPanelLocked(UiPanel::FURNITURE_MENU);
                 break;
-            case 6:
+            case 7:
                 setPanelLocked(UiPanel::APPEARANCE_MENU);
                 break;
-            case 7:
-                setPanelLocked(UiPanel::ACTORS_MENU);
-                break;
             case 8:
-                setPanelLocked(UiPanel::LIVING_WORLD_MENU);
+                setPanelLocked(UiPanel::ACTORS_MENU);
                 break;
             case 9:
                 setPanelLocked(UiPanel::SETTINGS_MENU);
@@ -2068,6 +2494,14 @@ private:
             else if (right || select) pushCommand({UiCommandType::SPEED_DELTA, +1});
             return;
         }
+        if (actionIdx == 2 && (left || right)) {
+            setPanelLocked(UiPanel::WARDROBE_MENU);
+            return;
+        }
+        if (actionIdx == 3 && (left || right)) {
+            setPanelLocked(UiPanel::FLUIDS_MENU);
+            return;
+        }
         if (actionIdx == 5) {  // Поменять роли (все N! перестановок)
             if (left || right || select) {
                 UiCommand cmd{};
@@ -2101,7 +2535,7 @@ private:
                 setPanelLocked(UiPanel::FURNITURE_MENU);
                 break;
             case 12: pushCommand({UiCommandType::TOGGLE_AUTOMODE}); break;
-            case 13: setPanelLocked(UiPanel::LIVING_WORLD_MENU); break;
+            case 13: setPanelLocked(UiPanel::SEQUENCES_MENU); break;
             case 14: setPanelLocked(UiPanel::SETTINGS_MENU); break;
             case 15: setPanelLocked(UiPanel::KEYBINDS_MENU); break;
             case 16:
@@ -2112,6 +2546,374 @@ private:
             default:
                 break;
         }
+    }
+
+    static const char* sequencesTitle() {
+        return (i18n::getLang() == i18n::Lang::RU) ? "Последовательности" : "Sequences";
+    }
+
+    void openSearchQueuePickerLocked(int targetIdx) {
+        searchQueueTarget_ = targetIdx;
+        searchExpandedIdx_ = -1;
+        setPanelLocked(UiPanel::SEARCH_MENU);
+    }
+
+    void handleSequencesMenuInputLocked(bool up, bool down, bool left, bool right, bool select,
+                                        bool delKey, bool shiftDown, bool moveUp, bool moveDown) {
+        const int listCount = view_.sequences ? static_cast<int>(view_.sequences->size()) : 0;
+
+        // Inline step editor / Draft Queue Builder mode
+        if (seqEditIdx_ != kSeqEditNone) {
+            const bool isDraft = (seqEditIdx_ == kSeqEditDraft);
+            if (!isDraft && (seqEditIdx_ < 0 || seqEditIdx_ >= listCount)) {
+                seqEditIdx_ = kSeqEditNone;
+                cursor_     = 0;
+                scroll_     = 0;
+                return;
+            }
+            const SequenceEntryView& e = isDraft ? view_.seqDraft
+                                                 : (*view_.sequences)[static_cast<size_t>(seqEditIdx_)];
+            const bool editable = isDraft || e.editable;
+            const int stepCount = static_cast<int>(e.stepViews.size());
+            const int total     = kSeqEditFirstRow + stepCount;
+            if (up || down) {
+                const int secs[2] = {0, kSeqEditFirstRow};
+                stepCursorSection(cursor_, scroll_, total, up, down, shiftDown, secs, stepCount > 0 ? 2 : 1);
+                return;
+            }
+            cursor_ = std::clamp(cursor_, 0, std::max(0, total - 1));
+            UiCommand cmd{};
+            if (isDraft) {
+                switch (cursor_) {
+                    case 0:
+                        if (!select) return;
+                        openSearchQueuePickerLocked(kSeqEditDraft);
+                        return;
+                    case 1:
+                        if (!select || e.playable <= 0) return;
+                        cmd.type     = UiCommandType::SEQ_QUEUE_SAVE;
+                        cmd.intValue = 1;  // Save & Play
+                        seqEditIdx_  = kSeqEditNone;
+                        cursor_      = 0;
+                        scroll_      = 0;
+                        break;
+                    case 2:
+                        if (delKey && stepCount > 0) {
+                            cmd.type = UiCommandType::SEQ_QUEUE_CLEAR;
+                            break;
+                        }
+                        if (!select || stepCount <= 0) return;
+                        cmd.type     = UiCommandType::SEQ_QUEUE_SAVE;
+                        cmd.intValue = 0;  // Save only
+                        seqEditIdx_  = kSeqEditNone;
+                        cursor_      = 0;
+                        scroll_      = 0;
+                        break;
+                    case 3:
+                        if (!(select || left || right)) return;
+                        cmd.type   = UiCommandType::SEQ_EDIT_LOOP;
+                        cmd.intArg = kSeqEditDraft;
+                        break;
+                    default: {
+                        const int sIdx = cursor_ - kSeqEditFirstRow;
+                        if (sIdx < 0 || sIdx >= stepCount) return;
+                        if (moveUp || moveDown) {
+                            const int dir = moveUp ? -1 : +1;
+                            if (sIdx + dir < 0 || sIdx + dir >= stepCount) return;
+                            cmd.type     = UiCommandType::SEQ_QUEUE_MOVE;
+                            cmd.intArg   = kSeqEditDraft;
+                            cmd.subArg   = sIdx;
+                            cmd.intValue = dir;
+                            cursor_     += dir;
+                            clampScroll(cursor_, scroll_, total);
+                        } else if (left || right) {
+                            const float step = shiftDown ? 5.0f : 1.0f;
+                            cmd.type     = UiCommandType::SEQ_EDIT_STEP_DUR;
+                            cmd.intArg   = kSeqEditDraft;
+                            cmd.subArg   = sIdx;
+                            cmd.floatArg = left ? -step : +step;
+                        } else if (select) {
+                            cmd.type   = UiCommandType::SEQ_EDIT_STEP_CLIMAX;
+                            cmd.intArg = kSeqEditDraft;
+                            cmd.subArg = sIdx;
+                        } else if (delKey) {
+                            cmd.type   = UiCommandType::SEQ_EDIT_STEP_DEL;
+                            cmd.intArg = kSeqEditDraft;
+                            cmd.subArg = sIdx;
+                            if (sIdx == stepCount - 1 && cursor_ > kSeqEditFirstRow) --cursor_;
+                        } else {
+                            return;
+                        }
+                        break;
+                    }
+                }
+            } else {
+                switch (cursor_) {
+                    case 0:
+                        if (!select || e.playable <= 0) return;
+                        cmd.type   = UiCommandType::SEQ_PLAY;
+                        cmd.intArg = seqEditIdx_;
+                        break;
+                    case 1:
+                        if (!select || !editable) return;
+                        openSearchQueuePickerLocked(seqEditIdx_);
+                        return;
+                    case 2:
+                        if (!(select || left || right) || !editable) return;
+                        cmd.type   = UiCommandType::SEQ_EDIT_LOOP;
+                        cmd.intArg = seqEditIdx_;
+                        break;
+                    case 3:
+                        if (!(left || right) || !editable) return;
+                        cmd.type     = UiCommandType::SEQ_EDIT_SCALE_ALL;
+                        cmd.intArg   = seqEditIdx_;
+                        cmd.floatArg = left ? (shiftDown ? 0.75f : 0.9f) : (shiftDown ? 1.25f : 1.1f);
+                        break;
+                    default: {
+                        const int sIdx = cursor_ - kSeqEditFirstRow;
+                        if (sIdx < 0 || sIdx >= stepCount || !editable) return;
+                        if (moveUp || moveDown) {
+                            const int dir = moveUp ? -1 : +1;
+                            if (sIdx + dir < 0 || sIdx + dir >= stepCount) return;
+                            cmd.type     = UiCommandType::SEQ_QUEUE_MOVE;
+                            cmd.intArg   = seqEditIdx_;
+                            cmd.subArg   = sIdx;
+                            cmd.intValue = dir;
+                            cursor_     += dir;
+                            clampScroll(cursor_, scroll_, total);
+                        } else if (left || right) {
+                            const float step = shiftDown ? 5.0f : 1.0f;
+                            cmd.type     = UiCommandType::SEQ_EDIT_STEP_DUR;
+                            cmd.intArg   = seqEditIdx_;
+                            cmd.subArg   = sIdx;
+                            cmd.floatArg = left ? -step : +step;
+                        } else if (select) {
+                            cmd.type   = UiCommandType::SEQ_EDIT_STEP_CLIMAX;
+                            cmd.intArg = seqEditIdx_;
+                            cmd.subArg = sIdx;
+                        } else if (delKey) {
+                            if (stepCount <= 1) return;
+                            cmd.type   = UiCommandType::SEQ_EDIT_STEP_DEL;
+                            cmd.intArg = seqEditIdx_;
+                            cmd.subArg = sIdx;
+                            if (sIdx == stepCount - 1 && cursor_ > kSeqEditFirstRow) --cursor_;
+                        } else {
+                            return;
+                        }
+                        break;
+                    }
+                }
+            }
+            pushCommand(std::move(cmd));
+            return;
+        }
+
+        const int total = kSeqFirstRow + listCount;
+        if (up || down) {
+            const int secs[2] = {0, kSeqFirstRow};
+            stepCursorSection(cursor_, scroll_, total, up, down, shiftDown, secs, listCount > 0 ? 2 : 1);
+            seqDelConfirmIdx_ = -1;
+            return;
+        }
+        cursor_ = std::clamp(cursor_, 0, total - 1);
+        const bool playing = view_.seqPlayingIdx >= 0;
+        UiCommand  cmd{};
+        switch (cursor_) {
+            case 0:
+                if (!select || (!view_.sceneActive && !view_.seqRecording)) return;
+                cmd.type = UiCommandType::SEQ_RECORD;
+                break;
+            case 1:
+                if (delKey && view_.seqDraft.steps > 0) {
+                    cmd.type = UiCommandType::SEQ_QUEUE_CLEAR;
+                    break;
+                }
+                if (!(select || right)) return;
+                seqSavedCursor_   = cursor_;
+                seqSavedScroll_   = scroll_;
+                seqDelConfirmIdx_ = -1;
+                if (select && view_.seqDraft.steps == 0) {
+                    openSearchQueuePickerLocked(kSeqEditDraft);
+                } else {
+                    seqEditIdx_ = kSeqEditDraft;
+                    cursor_     = 0;
+                    scroll_     = 0;
+                }
+                return;
+            case 2:
+                if (!select || !playing) return;
+                cmd.type = UiCommandType::SEQ_PAUSE;
+                break;
+            case 3:
+                if (!playing || !(left || right)) return;
+                cmd.type   = UiCommandType::SEQ_SKIP;
+                cmd.intArg = left ? -1 : +1;
+                break;
+            case 4:
+                if (!(left || right || select)) return;
+                cmd.type     = UiCommandType::SEQ_DURATION_SCALE;
+                cmd.floatArg = select ? 0.0f : (left ? -0.25f : +0.25f);
+                break;
+            case 5:
+                if (!playing) return;
+                cmd.type = UiCommandType::SEQ_LOOP;
+                break;
+            case 6:
+                if (!select || !playing) return;
+                cmd.type = UiCommandType::SEQ_STOP;
+                break;
+            case 7:
+                if (!select) return;
+                cmd.type = UiCommandType::SEQ_RELOAD;
+                break;
+            default: {
+                const int idx = cursor_ - kSeqFirstRow;
+                if (idx < 0 || idx >= listCount) return;
+                const SequenceEntryView& e = (*view_.sequences)[static_cast<size_t>(idx)];
+                if (right) {
+                    seqSavedCursor_   = cursor_;
+                    seqSavedScroll_   = scroll_;
+                    seqEditIdx_       = idx;
+                    seqDelConfirmIdx_ = -1;
+                    cursor_           = 0;
+                    scroll_           = 0;
+                    return;
+                }
+                if (delKey) {
+                    if (!e.editable) return;
+                    const ULONGLONG now = GetTickCount64();
+                    if (seqDelConfirmIdx_ == idx && now >= seqDelConfirmMs_ && (now - seqDelConfirmMs_) < 4000ULL) {
+                        seqDelConfirmIdx_ = -1;
+                        cmd.type          = UiCommandType::SEQ_DELETE;
+                        cmd.intArg        = idx;
+                        break;
+                    }
+                    seqDelConfirmIdx_ = idx;
+                    seqDelConfirmMs_  = now;
+                    return;
+                }
+                if (!select || e.playable <= 0) return;
+                cmd.type   = UiCommandType::SEQ_PLAY;
+                cmd.intArg = idx;
+                break;
+            }
+        }
+        pushCommand(std::move(cmd));
+    }
+
+    void handleWardrobeMenuInputLocked(bool up, bool down, bool left, bool right, bool select,
+                                       bool tabPrev, bool tabNext, bool delKey) {
+        if (tabPrev || tabNext) {
+            wardrobeTab_ = (wardrobeTab_ + 1) % 2;
+            cursor_ = 0;
+            scroll_ = 0;
+            return;
+        }
+
+        const int actorCount = std::max(1, static_cast<int>(view_.actors.size()));
+        if (wardrobeActorIdx_ >= actorCount) wardrobeActorIdx_ = 0;
+
+        const int presetCount = static_cast<int>(view_.undressPresets.size());
+        // Tab 0 (Slots): Row 0 = Actor selector, Rows 1..10 = 10 ClothSlots
+        // Tab 1 (Presets): Row 0 = Actor selector, Row 1 = Save current as preset, Rows 2.. = presets
+        const int totalRows = (wardrobeTab_ == 0) ? (1 + vsu::kClothSlotCount) : (2 + presetCount);
+
+        if (up) {
+            cursor_ = (cursor_ - 1 + totalRows) % totalRows;
+            clampScroll(cursor_, scroll_, totalRows);
+            return;
+        }
+        if (down) {
+            cursor_ = (cursor_ + 1) % totalRows;
+            clampScroll(cursor_, scroll_, totalRows);
+            return;
+        }
+
+        if (cursor_ == 0 && (left || right || select)) {
+            if (actorCount > 1) {
+                wardrobeActorIdx_ = (wardrobeActorIdx_ + (left ? (actorCount - 1) : 1)) % actorCount;
+                updateHighlightedActorLocked();
+            }
+            return;
+        }
+
+        if (wardrobeTab_ == 0) {
+            const int slotIdx = cursor_ - 1;
+            if (slotIdx >= 0 && slotIdx < vsu::kClothSlotCount && (select || left || right)) {
+                UiCommand cmd{};
+                cmd.type     = UiCommandType::TOGGLE_CLOTH_SLOT;
+                cmd.intArg   = wardrobeActorIdx_;
+                cmd.intValue = slotIdx;
+                pushCommand(std::move(cmd));
+            }
+        } else {
+            if (cursor_ == 1 && select) {
+                UiCommand cmd{};
+                cmd.type   = UiCommandType::SAVE_UNDRESS_PRESET;
+                cmd.intArg = wardrobeActorIdx_;
+                pushCommand(std::move(cmd));
+            } else if (cursor_ >= 2) {
+                const int pIdx = cursor_ - 2;
+                if (pIdx >= 0 && pIdx < presetCount) {
+                    if (delKey && !view_.undressPresets[static_cast<size_t>(pIdx)].builtin) {
+                        UiCommand cmd{};
+                        cmd.type     = UiCommandType::DELETE_UNDRESS_PRESET;
+                        cmd.intValue = pIdx;
+                        pushCommand(std::move(cmd));
+                    } else if (select) {
+                        UiCommand cmd{};
+                        cmd.type     = UiCommandType::APPLY_UNDRESS_PRESET;
+                        cmd.intArg   = wardrobeActorIdx_;
+                        cmd.intValue = pIdx;
+                        pushCommand(std::move(cmd));
+                    }
+                }
+            }
+        }
+    }
+
+    void handleFluidsMenuInputLocked(bool up, bool down, bool left, bool right, bool select, bool delKey, bool shiftDown) {
+        const int actorCount = std::max(1, static_cast<int>(view_.actors.size()));
+        if (fluidActorIdx_ >= actorCount) fluidActorIdx_ = 0;
+
+        if (up || down) {
+            const int secs[2] = {0, kFluidFirstAreaRow};
+            stepCursorSection(cursor_, scroll_, kFluidRowCount, up, down, shiftDown, secs, 2);
+            return;
+        }
+        if (cursor_ == 0) {
+            if ((left || right || select) && actorCount > 1) {
+                fluidActorIdx_ = (fluidActorIdx_ + (left ? (actorCount - 1) : 1)) % actorCount;
+                updateHighlightedActorLocked();
+            }
+            return;
+        }
+        if (cursor_ == 1) {
+            if (left || right || select) fluidAmount_ = (fluidAmount_ + (left ? 2 : 1)) % 3;
+            return;
+        }
+        UiCommand cmd{};
+        cmd.intArg = fluidActorIdx_;
+        if (cursor_ == 2 || cursor_ == 3) {
+            if (!select) return;
+            cmd.type = UiCommandType::FLUID_CLEAR;
+            if (cursor_ == 3) cmd.intArg = -1;  // everyone + ground
+            cmd.intValue = -1;                  // all areas
+            pushCommand(std::move(cmd));
+            return;
+        }
+        const int area = cursor_ - kFluidFirstAreaRow;
+        if (area < 0 || area >= kFluidAreaCount) return;
+        cmd.intValue = kFluidAreas[area].zone;
+        if (delKey || left) {
+            cmd.type = UiCommandType::FLUID_CLEAR;
+        } else if (select || right) {
+            cmd.type   = UiCommandType::FLUID_APPLY;
+            cmd.subArg = fluidAmount_;
+        } else {
+            return;
+        }
+        pushCommand(std::move(cmd));
     }
 
     void handlePhotoStudioMenuInputLocked(bool up, bool down, bool left, bool right, bool select,
@@ -2349,44 +3151,76 @@ private:
     }
 
     void handleAlignMenuInputLocked(bool up, bool down, bool left, bool right, bool select, bool shiftDown) {
-        // Rows: 0=Actor, 1=Step, 2=X, 3=Y, 4=Z, 5=Rot, 6=Scale, 7=SoS Bend, 8=Reset, 9=Save
-        constexpr int kCount = 10;
-        const int secs[2] = {0, 8};
+        // Target 0 = All Actors (Whole Scene): 0=Target, 1=Step, 2=X, 3=Y, 4=Z, 5=Rot, 6=Reset Scene, 7=Copy to stages, 8=Save
+        // Target 1..N = Actor 0..N-1:          0=Target, 1=Step, 2=X, 3=Y, 4=Z, 5=Rot, 6=Tilt Fwd, 7=Tilt Side,
+        //                                     8=Scale, 9=SoS Bend, 10=Reset, 11=Copy to stages, 12=Save
+        const int actorCount  = std::max(1, static_cast<int>(view_.alignSlots.size()));
+        const int targetCount = actorCount + 1;  // 0 = Whole Scene, 1..actorCount = per-actor
+        alignActorIdx_ = std::clamp(alignActorIdx_, 0, targetCount - 1);
+        alignStepIdx_  = std::clamp(alignStepIdx_, 0, kAlignStepCount - 1);
+
+        const bool wholeScene = (alignActorIdx_ == 0);
+        const int kCount      = wholeScene ? 9 : 13;
+        const int secs[2]     = {0, wholeScene ? 6 : 10};
         stepCursorSection(cursor_, scroll_, kCount, up, down, shiftDown, secs, 2);
 
-        const int actorCount = std::max(1, static_cast<int>(view_.alignSlots.size()));
-        alignActorIdx_ = std::clamp(alignActorIdx_, 0, actorCount - 1);
         const int dir = right ? +1 : (left ? -1 : 0);
 
         if (cursor_ == 0 && (dir != 0 || select)) {
             const int d = (dir != 0) ? dir : +1;
-            alignActorIdx_ = (alignActorIdx_ + d + actorCount) % actorCount;
+            alignActorIdx_ = (alignActorIdx_ + d + targetCount) % targetCount;
+            const int newCount = (alignActorIdx_ == 0) ? 9 : 13;
+            if (cursor_ >= newCount) cursor_ = newCount - 1;
             updateHighlightedActorLocked();
         } else if (cursor_ == 1 && (dir != 0 || select)) {
             const int d = (dir != 0) ? dir : +1;
-            alignStepIdx_ = (alignStepIdx_ + d + 4) % 4;
-        } else if (cursor_ >= 2 && cursor_ <= 6 && dir != 0) {
-            const int axis = cursor_ - 2;  // 0=X,1=Y,2=Z,3=Rot,4=Scale
-            float step = kAlignPosSteps[alignStepIdx_];
-            if (axis == 3) step = kAlignRotSteps[alignStepIdx_];
-            if (axis == 4) step = kAlignSclSteps[alignStepIdx_];
-            UiCommand cmd;
-            cmd.type     = UiCommandType::ALIGN_ADJUST;
-            cmd.intArg   = alignActorIdx_;
-            cmd.subArg   = axis;
-            cmd.floatArg = step * static_cast<float>(dir);
-            pushCommand(std::move(cmd));
-        } else if (cursor_ == 7 && dir != 0) {
-            UiCommand cmd;
-            cmd.type     = UiCommandType::ALIGN_ADJUST;
-            cmd.intArg   = alignActorIdx_;
-            cmd.subArg   = 5;  // 5=SoS Bend (step 1, range -10..+9)
-            cmd.floatArg = static_cast<float>(dir);
-            pushCommand(std::move(cmd));
-        } else if (cursor_ == 8 && select) {
-            pushCommand({UiCommandType::ALIGN_RESET, alignActorIdx_});
-        } else if (cursor_ == 9 && select) {
-            pushCommand({UiCommandType::ALIGN_SAVE});
+            alignStepIdx_ = (alignStepIdx_ + d + kAlignStepCount) % kAlignStepCount;
+        } else if (wholeScene) {
+            if (cursor_ >= 2 && cursor_ <= 5 && dir != 0) {
+                const int axis = cursor_ - 2;  // 0=Left/Right, 1=Fwd/Back, 2=Up/Down, 3=Rot
+                float step = (axis == 3) ? kAlignRotSteps[alignStepIdx_] : kAlignPosSteps[alignStepIdx_];
+                if (shiftDown) step *= (axis == 3) ? 2.0f : 5.0f;
+                UiCommand cmd;
+                cmd.type     = UiCommandType::SCENE_SHIFT;
+                cmd.subArg   = axis;
+                cmd.floatArg = step * static_cast<float>(dir);
+                pushCommand(std::move(cmd));
+            } else if (cursor_ == 6 && select) {
+                pushCommand({UiCommandType::SCENE_SHIFT_RESET});
+            } else if (cursor_ == 7 && select) {
+                pushCommand({UiCommandType::ALIGN_COPY_STAGES, -1});
+            } else if (cursor_ == 8 && select) {
+                pushCommand({UiCommandType::ALIGN_SAVE});
+            }
+        } else {
+            const int slot = alignActorIdx_ - 1;
+            if (cursor_ >= 2 && cursor_ <= 8 && dir != 0) {
+                const int  axis  = kAlignRowAxis[cursor_ - 2];
+                const bool isDeg = (axis == 3 || axis == 6 || axis == 7);
+                float step = kAlignPosSteps[alignStepIdx_];
+                if (isDeg) step = kAlignRotSteps[alignStepIdx_];
+                if (axis == 4) step = kAlignSclSteps[alignStepIdx_];
+                if (shiftDown) step *= (isDeg || axis == 4) ? 2.0f : 5.0f;
+                UiCommand cmd;
+                cmd.type     = UiCommandType::ALIGN_ADJUST;
+                cmd.intArg   = slot;
+                cmd.subArg   = axis;
+                cmd.floatArg = step * static_cast<float>(dir);
+                pushCommand(std::move(cmd));
+            } else if (cursor_ == 9 && dir != 0) {
+                UiCommand cmd;
+                cmd.type     = UiCommandType::ALIGN_ADJUST;
+                cmd.intArg   = slot;
+                cmd.subArg   = 5;  // 5=SoS Bend (step 1, range -10..+9)
+                cmd.floatArg = static_cast<float>(dir);
+                pushCommand(std::move(cmd));
+            } else if (cursor_ == 10 && select) {
+                pushCommand({UiCommandType::ALIGN_RESET, slot});
+            } else if (cursor_ == 11 && select) {
+                pushCommand({UiCommandType::ALIGN_COPY_STAGES, slot});
+            } else if (cursor_ == 12 && select) {
+                pushCommand({UiCommandType::ALIGN_SAVE});
+            }
         }
     }
 
@@ -2474,7 +3308,16 @@ private:
 
     void handleSearchMenuInputLocked(bool up, bool down, bool left, bool right, bool select,
                                      bool packPrev, bool packNext,
-                                     bool pageUp, bool pageDown, bool jumpHome, bool jumpEnd) {
+                                     bool pageUp, bool pageDown, bool jumpHome, bool jumpEnd,
+                                     bool shiftDown, bool quickAdd, bool queueUndo, bool preview) {
+        if (queueUndo && searchQueueTarget_ != kSeqEditNone) {
+            UiCommand cmd{};
+            cmd.type   = UiCommandType::SEQ_QUEUE_UNDO;
+            cmd.intArg = searchQueueTarget_;
+            pushCommand(std::move(cmd));
+            return;
+        }
+
         if (packPrev || packNext) {
             const int nPacks = view_.availablePacks ? static_cast<int>(view_.availablePacks->size()) : 1;
             if (nPacks > 1) {
@@ -2523,16 +3366,36 @@ private:
         searchCursor_ = cursor_;
         searchScroll_ = scroll_;
 
-        if (select && cursor_ >= 0 && cursor_ < total) {
-            UiCommand cmd;
-            cmd.type   = UiCommandType::JUMP_TO_SCENE;
-            cmd.strArg = filtered[static_cast<size_t>(cursor_)]->sceneId;
-            pushCommand(std::move(cmd));
-            if (view_.sceneActive) {
-                setPanelLocked(UiPanel::SCENE_MENU);
+        if (cursor_ >= 0 && cursor_ < total) {
+            const SceneEntryView* picked = filtered[static_cast<size_t>(cursor_)];
+            const bool queueMode = (searchQueueTarget_ != kSeqEditNone);
+            if ((queueMode && select) || quickAdd) {
+                UiCommand cmd{};
+                cmd.type     = UiCommandType::SEQ_QUEUE_ADD;
+                cmd.intArg   = queueMode ? searchQueueTarget_ : kSeqEditDraft;
+                cmd.strArg   = picked->sceneId;
+                cmd.intValue = (shiftDown && picked->stage == SceneStage::FIRST && picked->seqLen >= 2) ? 1 : 0;
+                pushCommand(std::move(cmd));
+                return;
             }
-            // When idle, stay in SEARCH_MENU until setViewState observes sceneActive==true
-            // (so missing-NPC toasts don't drop the user into an empty SCENE_MENU).
+            if (queueMode && preview && view_.sceneActive) {
+                UiCommand cmd{};
+                cmd.type   = UiCommandType::JUMP_TO_SCENE;
+                cmd.strArg = picked->sceneId;
+                pushCommand(std::move(cmd));
+                return;
+            }
+            if (!queueMode && select) {
+                UiCommand cmd{};
+                cmd.type   = UiCommandType::JUMP_TO_SCENE;
+                cmd.strArg = picked->sceneId;
+                pushCommand(std::move(cmd));
+                if (view_.sceneActive) {
+                    setPanelLocked(UiPanel::SCENE_MENU);
+                }
+                // When idle, stay in SEARCH_MENU until setViewState observes sceneActive==true
+                // (so missing-NPC toasts don't drop the user into an empty SCENE_MENU).
+            }
         }
     }
 
@@ -2608,22 +3471,59 @@ private:
             const int d = (dir != 0) ? dir : +1;
             int curVal = std::clamp(c.*(desc.iField), 0, 2);
             c.*(desc.iField) = (curVal + d + 3) % 3;
+        } else if (desc.kind == SettingKind::IntAutoCount && desc.iField != nullptr) {
+            const int d = (dir != 0) ? dir : +1;
+            const int lo = static_cast<int>(std::lround(desc.minVal));
+            const int hi = static_cast<int>(std::lround(desc.maxVal));
+            int curVal = std::clamp(c.*(desc.iField), lo, hi);
+            const int stepI = std::max(1, static_cast<int>(std::lround(desc.step)));
+            c.*(desc.iField) = std::clamp(curVal + d * stepI, lo, hi);
+        } else if (desc.kind == SettingKind::VoicePackFemale || desc.kind == SettingKind::VoicePackMale) {
+            const bool isFem = (desc.kind == SettingKind::VoicePackFemale);
+            const auto& opts = isFem ? view_.voicePacksFemale : view_.voicePacksMale;
+            std::string& field = isFem ? c.voicePackFemale : c.voicePackMale;
+            if (opts.size() <= 1) {
+                field = opts.empty() ? "default" : opts[0];
+            } else {
+                int curIdx = 0;
+                for (int oi = 0; oi < static_cast<int>(opts.size()); ++oi) {
+                    if (_stricmp(opts[static_cast<size_t>(oi)].c_str(), field.c_str()) == 0) {
+                        curIdx = oi;
+                        break;
+                    }
+                }
+                const int d = (dir != 0) ? dir : +1;
+                const int n = static_cast<int>(opts.size());
+                const int nextIdx = (curIdx + d + n) % n;
+                field = opts[static_cast<size_t>(nextIdx)];
+            }
+        } else if (desc.kind == SettingKind::GamepadMenuChord && desc.iField != nullptr) {
+            const int d = (dir != 0) ? dir : +1;
+            const int n = gamepad::kChordCount;
+            const int curVal = std::clamp(c.*(desc.iField), 0, n - 1);
+            c.*(desc.iField) = (curVal + d + n) % n;
+        } else if (desc.kind == SettingKind::GamepadEndScene && desc.iField != nullptr) {
+            const int d = (dir != 0) ? dir : +1;
+            const int n = gamepad::kEndBindCount;
+            const int curVal = std::clamp(c.*(desc.iField), 0, n - 1);
+            c.*(desc.iField) = (curVal + d + n) % n;
+        } else if (desc.kind == SettingKind::GamepadSpeedBind && desc.iField != nullptr) {
+            const int d = (dir != 0) ? dir : +1;
+            const int n = gamepad::kSpeedPresetCount;
+            const int curVal = std::clamp(c.*(desc.iField), 0, n - 1);
+            c.*(desc.iField) = (curVal + d + n) % n;
+        } else if (desc.kind == SettingKind::GamepadActionBind && desc.iField != nullptr) {
+            const int d = (dir != 0) ? dir : +1;
+            const int n = gamepad::kBindCount;
+            const int curVal = std::clamp(c.*(desc.iField), 0, n - 1);
+            c.*(desc.iField) = (curVal + d + n) % n;
+        } else if (desc.kind == SettingKind::GamepadQuickAlign && desc.iField != nullptr) {
+            const int d = (dir != 0) ? dir : +1;
+            const int n = gamepad::kQuickAlignCount;
+            const int curVal = std::clamp(c.*(desc.iField), 0, n - 1);
+            c.*(desc.iField) = (curVal + d + n) % n;
         } else if (desc.kind == SettingKind::Bool && desc.bField != nullptr) {
             c.*(desc.bField) = !(c.*(desc.bField));
-        } else if ((desc.kind == SettingKind::IntCount || desc.kind == SettingKind::IntDollars ||
-                    desc.kind == SettingKind::AftercareEnum) && desc.iField != nullptr) {
-            const int d = (dir != 0) ? dir : +1;
-            const int stepI = std::max(1, static_cast<int>(std::lround(desc.step)));
-            const int loI   = static_cast<int>(std::lround(desc.minVal));
-            const int hiI   = static_cast<int>(std::lround(desc.maxVal));
-            int curI = c.*(desc.iField);
-            if (desc.kind == SettingKind::AftercareEnum) {
-                const int range = hiI - loI + 1;
-                curI = loI + (((curI - loI + d) % range + range) % range);
-            } else {
-                curI = std::clamp(curI + stepI * d, loI, hiI);
-            }
-            c.*(desc.iField) = curI;
         } else if (desc.fField != nullptr) {
             const int d = (dir != 0) ? dir : +1;
             const float nextVal = std::clamp(c.*(desc.fField) + desc.step * static_cast<float>(d),
@@ -2639,117 +3539,6 @@ private:
         cmd.type          = UiCommandType::APPLY_SETTINGS;
         cmd.configPayload = c;
         pushCommand(std::move(cmd));
-    }
-
-    // ---- LIVING_WORLD_MENU (Block 5: 4 Tabs — World/ONights, Romance/Escort, Archive, OEquip/Vehicle) ----
-    void handleLivingWorldMenuInputLocked(bool up, bool down, bool left, bool right, bool select,
-                                          bool tabPrev, bool tabNext) {
-        constexpr int kNumTabs = 4;
-        if (tabPrev || tabNext) {
-            livingWorldTab_ = (livingWorldTab_ + (tabNext ? 1 : -1) + kNumTabs) % kNumTabs;
-            cursor_ = 0;
-            scroll_ = 0;
-            return;
-        }
-
-        if (livingWorldTab_ == 0) {
-            // Tab 0: World / ONights + Social Privacy
-            // Rows: 0=Auto BG Toggle, 1=Spawn BG Now, 2=Private Mode Toggle, 3=Stop All BG, 4..N=Active BG Threads
-            const int bgCnt = static_cast<int>(view_.bgThreads.size());
-            const int total = 4 + bgCnt;
-            stepCursor(cursor_, scroll_, total, up, down);
-            if (cursor_ == 0 && (select || left || right)) {
-                view_.settings.enableBgNpcScenes = !view_.settings.enableBgNpcScenes;
-                UiCommand cmd{};
-                cmd.type = UiCommandType::APPLY_SETTINGS;
-                cmd.configPayload = view_.settings;
-                pushCommand(std::move(cmd));
-            } else if (cursor_ == 1 && select) {
-                pushCommand({UiCommandType::SPAWN_BG_SCENE});
-            } else if (cursor_ == 2 && (select || left || right)) {
-                pushCommand({UiCommandType::TOGGLE_PRIVATE_MODE});
-            } else if (cursor_ == 3 && select) {
-                pushCommand({UiCommandType::STOP_ALL_BG_SCENES});
-            } else if (cursor_ >= 4 && cursor_ < total) {
-                const int bgIdx = view_.bgThreads[static_cast<size_t>(cursor_ - 4)].index;
-                if (select) {
-                    UiCommand cmd{};
-                    cmd.type     = UiCommandType::JOIN_BG_SCENE;
-                    cmd.intValue = bgIdx;
-                    pushCommand(std::move(cmd));
-                } else if (left || right) {
-                    UiCommand cmd{};
-                    cmd.type     = UiCommandType::STOP_BG_SCENE;
-                    cmd.intValue = bgIdx;
-                    pushCommand(std::move(cmd));
-                }
-            }
-        } else if (livingWorldTab_ == 1) {
-            // Tab 1: Romance & Escort Economy
-            // Rows: 0=Flirt, 1=Gift ($120), 2=Romantic Invite, 3=Location Pref (L/R), 4=Hire NPC, 5=Work as Escort
-            constexpr int total = 6;
-            stepCursor(cursor_, scroll_, total, up, down);
-            if (cursor_ == 3 && (left || right || select)) {
-                const int d = left ? -1 : +1;
-                serviceLocPref_ = (serviceLocPref_ + d + 3) % 3;
-                return;
-            }
-            if (!select) return;
-            if (cursor_ == 0) {
-                pushCommand({UiCommandType::ROMANCE_FLIRT});
-            } else if (cursor_ == 1) {
-                pushCommand({UiCommandType::ROMANCE_GIFT});
-            } else if (cursor_ == 2) {
-                UiCommand cmd{};
-                cmd.type     = UiCommandType::ROMANCE_INVITE;
-                cmd.intValue = serviceLocPref_;
-                pushCommand(std::move(cmd));
-            } else if (cursor_ == 4) {
-                UiCommand cmd{};
-                cmd.type     = UiCommandType::SERVICE_HIRE_NPC;
-                cmd.intValue = serviceLocPref_;
-                pushCommand(std::move(cmd));
-            } else if (cursor_ == 5) {
-                UiCommand cmd{};
-                cmd.type     = UiCommandType::SERVICE_WORK_ESCORT;
-                cmd.intValue = serviceLocPref_;
-                pushCommand(std::move(cmd));
-            }
-        } else if (livingWorldTab_ == 2) {
-            // Tab 2: Private Archive & Diary
-            // Row 0 = Take Memory Screenshot, Rows 1..N = Diary entries (scrollable view)
-            const int total = 1 + static_cast<int>(view_.archiveRecentDiary.size());
-            stepCursor(cursor_, scroll_, total, up, down);
-            if (cursor_ == 0 && select) {
-                pushCommand({UiCommandType::TAKE_ARCHIVE_SCREENSHOT});
-            }
-        } else {
-            // Tab 3: OEquip / Props, Vehicle Rocking & Aftercare
-            // Rows: 0=Toggle Strapon A1, 1=Toggle Strapon A2, 2=Equip Toy, 3=Equip Blindfold,
-            //       4=Equip Handcuffs, 5=Equip Cigarette, 6=Clear All Props, 7=Toggle Vehicle Rocking, 8=Skip Aftercare
-            constexpr int total = 9;
-            stepCursor(cursor_, scroll_, total, up, down);
-            if (cursor_ == 7 && (select || left || right)) {
-                view_.settings.enableVehicleRocking = !view_.settings.enableVehicleRocking;
-                UiCommand cmd{};
-                cmd.type          = UiCommandType::APPLY_SETTINGS;
-                cmd.configPayload = view_.settings;
-                pushCommand(std::move(cmd));
-                return;
-            }
-            if (!select) return;
-            switch (cursor_) {
-                case 0: { UiCommand c{}; c.type = UiCommandType::TOGGLE_ACTOR_STRAPON; c.intValue = 0; pushCommand(std::move(c)); break; }
-                case 1: { UiCommand c{}; c.type = UiCommandType::TOGGLE_ACTOR_STRAPON; c.intValue = 1; pushCommand(std::move(c)); break; }
-                case 2: { UiCommand c{}; c.type = UiCommandType::EQUIP_SCENE_PROP; c.intValue = 1; c.intValue2 = 0; pushCommand(std::move(c)); break; }
-                case 3: { UiCommand c{}; c.type = UiCommandType::EQUIP_SCENE_PROP; c.intValue = 2; c.intValue2 = 0; pushCommand(std::move(c)); break; }
-                case 4: { UiCommand c{}; c.type = UiCommandType::EQUIP_SCENE_PROP; c.intValue = 3; c.intValue2 = 0; pushCommand(std::move(c)); break; }
-                case 5: { UiCommand c{}; c.type = UiCommandType::EQUIP_SCENE_PROP; c.intValue = 4; c.intValue2 = 0; pushCommand(std::move(c)); break; }
-                case 6: pushCommand({UiCommandType::CLEAR_SCENE_PROPS}); break;
-                case 8: pushCommand({UiCommandType::SKIP_AFTERCARE}); break;
-                default: break;
-            }
-        }
     }
 
     // ---- APPEARANCE_MENU Helpers & Input Handler ----
@@ -3250,6 +4039,8 @@ private:
         RenameCastPreset,
         DeleteCastPreset,
         SceneChar,
+        ActorVoiceVol,
+        ActorErection,
         Save1to1,
         SavePlayer1to1,
         RemoveFromScene,
@@ -3262,7 +4053,7 @@ private:
         DeleteSaved,
     };
 
-    static int buildActorsRows(bool inScene, bool playerHidden, ActorsRowKind outRows[16]) {
+    static int buildActorsRows(bool inScene, bool playerHidden, bool selIsMale, ActorsRowKind outRows[20]) {
         int n = 0;
         // Top group: Scene Cast Presets (at the very top for convenience!)
         outRows[n++] = ActorsRowKind::CastPreset;
@@ -3275,6 +4066,10 @@ private:
 
         if (inScene) {
             outRows[n++] = ActorsRowKind::SceneChar;
+            outRows[n++] = ActorsRowKind::ActorVoiceVol;
+            if (selIsMale) {
+                outRows[n++] = ActorsRowKind::ActorErection;
+            }
             outRows[n++] = ActorsRowKind::Save1to1;
             outRows[n++] = ActorsRowKind::RemoveFromScene;
             if (playerHidden) {
@@ -3412,8 +4207,10 @@ private:
             return;
         }
 
-        ActorsRowKind rows[16];
-        const int totalRows = buildActorsRows(inScene, view_.playerHiddenForScene, rows);
+        const bool selIsMale = inScene && actorsMenuTargetIdx_ >= 0 && actorsMenuTargetIdx_ < actorCount &&
+                               !view_.actors[static_cast<size_t>(actorsMenuTargetIdx_)].isFemale;
+        ActorsRowKind rows[20];
+        const int totalRows = buildActorsRows(inScene, view_.playerHiddenForScene, selIsMale, rows);
         int secs[3] = {0, 0, 0};
         int nSecs = 1;
         for (int i = 1; i < totalRows && nSecs < 3; ++i) {
@@ -3486,6 +4283,48 @@ private:
                     const int d = (dir != 0) ? dir : +1;
                     actorsMenuTargetIdx_ = (actorsMenuTargetIdx_ + d + actorCount) % actorCount;
                     updateHighlightedActorLocked();
+                }
+                break;
+
+            case ActorsRowKind::ActorVoiceVol:
+                if (inScene && actorsMenuTargetIdx_ >= 0 && actorsMenuTargetIdx_ < actorCount) {
+                    auto& act = view_.actors[static_cast<size_t>(actorsMenuTargetIdx_)];
+                    const float globalVol = act.isFemale ? view_.settings.femaleVoiceVolume : view_.settings.maleVoiceVolume;
+                    float nextVol = act.voiceVolumeOverride;
+                    if (select) {
+                        // Enter resets back to Default (use global gender volume)
+                        nextVol = -1.0f;
+                    } else if (dir != 0) {
+                        if (nextVol < 0.0f) {
+                            // Stepping from Default starts from current global volume
+                            nextVol = std::clamp(std::round((globalVol + 0.05f * static_cast<float>(dir)) * 20.0f) / 20.0f, 0.0f, 1.0f);
+                        } else if (dir < 0 && nextVol <= 0.001f) {
+                            // Stepping Left past 0% returns cleanly to Default
+                            nextVol = -1.0f;
+                        } else {
+                            nextVol = std::clamp(std::round((nextVol + 0.05f * static_cast<float>(dir)) * 20.0f) / 20.0f, 0.0f, 1.0f);
+                        }
+                    }
+                    act.voiceVolumeOverride = nextVol;
+                    UiCommand cmd{};
+                    cmd.type     = UiCommandType::SET_ACTOR_VOICE_VOLUME;
+                    cmd.intValue = actorsMenuTargetIdx_;
+                    cmd.floatArg = nextVol;
+                    pushCommand(std::move(cmd));
+                }
+                break;
+
+            case ActorsRowKind::ActorErection:
+                if (inScene && actorsMenuTargetIdx_ >= 0 && actorsMenuTargetIdx_ < actorCount) {
+                    auto& act = view_.actors[static_cast<size_t>(actorsMenuTargetIdx_)];
+                    const int d = (dir != 0) ? dir : +1;
+                    const int nextMode = ((static_cast<int>(act.erectionOverride) + d) % 3 + 3) % 3;
+                    act.erectionOverride = static_cast<int8_t>(nextMode);
+                    UiCommand cmd{};
+                    cmd.type      = UiCommandType::SET_ACTOR_ERECTION;
+                    cmd.intValue  = actorsMenuTargetIdx_;
+                    cmd.intValue2 = nextMode;
+                    pushCommand(std::move(cmd));
                 }
                 break;
 
@@ -3590,14 +4429,16 @@ private:
     void drawExcitementHud(const UiViewState& st, ULONGLONG nowMs, bool compactHud = false) {
         const int nActors = std::min<int>(static_cast<int>(st.actors.size()), 8);
         const bool compact = (nActors >= 4);
+        const bool showClipStrip = st.seqRecording || (st.seqPlayingIdx >= 0);
         const float w = panelWidth(compactHud ? 0.195f : 0.290f);
         const float x = 1.0f - w - panelWidth(0.014f);
         const float y = 0.028f;
-        const float headerH = 0.052f;
-        const float rowH    = compact ? 0.028f : 0.034f;
-        const float padB    = 0.008f;
-        const float h       = headerH + static_cast<float>(std::max(1, nActors)) * rowH + padB;
-        const float padX    = panelWidth(0.008f);
+        const float headerH    = 0.052f;
+        const float rowH       = compact ? 0.028f : 0.034f;
+        const float clipStripH = showClipStrip ? 0.033f : 0.0f;
+        const float padB       = 0.008f;
+        const float h          = headerH + static_cast<float>(std::max(1, nActors)) * rowH + clipStripH + padB;
+        const float padX       = panelWidth(0.008f);
 
         drawFrameBox(x, y, w, h, col::kPanelBg, col::kBorder);
         drawRect(x, y, w, 0.0032f, col::kAccentPink);
@@ -3651,7 +4492,7 @@ private:
             drawText("FREEZE", badgeX + bw * 0.5f, y + 0.027f, 0.0102f, col::kAccentTeal, 1);
             badgeX -= badgeGap;
         }
-        if (st.dofEnabled && (st.freeCamActive || (st.cinematicCamMode == 1 && st.dofDirectorEnabled))) {
+        if (st.dofEnabled && (st.freeCamActive || (st.cinematicCamMode != 0 && st.dofDirectorEnabled))) {
             const float bw = panelWidth(0.028f);
             badgeX -= bw;
             drawRect(badgeX, y + 0.026f, bw, 0.017f, 0xA855F738u);
@@ -3678,7 +4519,16 @@ private:
             drawText(st.furnitureLabel.c_str(), badgeX, y + 0.027f, 0.0108f, col::kAccentAmber, 2);
         }
 
-        drawRect(x + padX, y + headerH - 0.004f, w - padX * 2.0f, 0.0014f, col::kSeparator);
+        drawRect(x + padX, y + headerH - 0.004f, w - padX * 2.0f, 0.0018f, col::kSeparator);
+        // Subtle live animation clip loop progress hairline along the header divider
+        if (st.clipDurationRealSec > 0.05f) {
+            const float cp    = std::clamp(st.clipProgress, 0.0f, 1.0f);
+            const float cpCol = cp;
+            const uint32_t hairCol = (st.seqRecording && cpCol >= 0.94f)
+                                         ? col::kAccentGreen
+                                         : ((st.seqRecording && cpCol >= 0.80f) ? col::kAccentAmber : col::kAccentTeal);
+            drawRect(x + padX, y + headerH - 0.0042f, (w - padX * 2.0f) * cp, 0.0022f, hairCol);
+        }
 
         // Actor Excitement Bars (OstimBar)
         const float pulse   = 0.5f + 0.5f * std::sin(static_cast<float>(nowMs % 100000ULL) * 0.009f);
@@ -3732,6 +4582,68 @@ private:
                 }
             }
         }
+
+        // Dedicated Recording / Sequence Playback + Live Clip Loop Progress Bar strip
+        if (showClipStrip) {
+            const bool ru = (i18n::getLang() == i18n::Lang::RU);
+            const float sy = y + headerH + static_cast<float>(std::max(1, nActors)) * rowH + 0.001f;
+            const float bw = w - padX * 2.0f;
+            drawRect(x + padX, sy, bw, 0.0014f, col::kSeparator);
+
+            if (st.seqRecording) {
+                char leftBuf[96], rightBuf[64];
+                const bool blinkOn = ((nowMs / 450ULL) % 2ULL) == 0ULL;
+                if (st.seqRecArmed) {
+                    std::snprintf(leftBuf, sizeof(leftBuf), "%s %s",
+                                  blinkOn ? "●" : "○",
+                                  ru ? "ОЖИДАНИЕ (выберите позу)" : "ARMED (pick pose / close menu)");
+                } else {
+                    std::snprintf(leftBuf, sizeof(leftBuf), "%s REC %s (%d)",
+                                  blinkOn ? "●" : "○",
+                                  formatMinSec(st.seqRecSec).c_str(), st.seqRecSteps);
+                }
+                const float clipDur = std::max(0.1f, st.clipDurationRealSec);
+                const float clipEl  = std::clamp(st.clipElapsedRealSec, 0.0f, clipDur);
+                std::snprintf(rightBuf, sizeof(rightBuf), "%.1f/%.1fs · L%d",
+                              clipEl, clipDur, st.clipLoopCount + 1);
+
+                const uint32_t recCol = st.seqRecArmed ? col::kAccentAmber : col::kAccentRed;
+                drawText(leftBuf, x + padX, sy + 0.0035f, 0.0108f, recCol, 0);
+                const float cp = std::clamp(st.clipProgress, 0.0f, 1.0f);
+                const uint32_t barCol = (cp >= 0.94f) ? col::kAccentGreen
+                                                      : (cp >= 0.80f ? col::kAccentAmber : col::kAccentTeal);
+                drawText(rightBuf, x + w - padX, sy + 0.0035f, 0.0104f, barCol, 2);
+
+                const float by = sy + 0.0195f;
+                drawRect(x + padX, by, bw, 0.0075f, col::kBarTrackBg);
+                drawRect(x + padX, by, bw * cp, 0.0075f, barCol);
+                // Subtle 80% transition-window tick mark
+                drawRect(x + padX + bw * 0.80f, by - 0.001f, 0.0014f, 0.0095f, 0xFFFFFF55u);
+            } else if (st.seqPlayingIdx >= 0) {
+                char leftBuf[64], rightBuf[64];
+                std::snprintf(leftBuf, sizeof(leftBuf), "%s %s %d/%d",
+                              st.seqPaused ? "II" : "▶",
+                              ru ? "Очередь" : "Seq",
+                              st.seqStep, std::max(1, st.seqStepCount));
+                float frac = 0.0f;
+                if (st.seqStepUntilClimax) {
+                    std::snprintf(rightBuf, sizeof(rightBuf), "%s", ru ? "[до пика]" : "[climax]");
+                    frac = std::clamp(st.clipProgress, 0.0f, 1.0f);
+                } else {
+                    const float sd = std::max(0.1f, st.seqStepDurationSec);
+                    const float se = std::clamp(st.seqStepElapsedSec, 0.0f, sd);
+                    std::snprintf(rightBuf, sizeof(rightBuf), "%.1f/%.1fs", se, sd);
+                    frac = std::clamp(se / sd, 0.0f, 1.0f);
+                }
+                const uint32_t seqCol = st.seqPaused ? col::kAccentAmber : col::kAccentGreen;
+                drawText(leftBuf, x + padX, sy + 0.0035f, 0.0108f, seqCol, 0);
+                drawText(rightBuf, x + w - padX, sy + 0.0035f, 0.0104f, col::kTextSecondary, 2);
+
+                const float by = sy + 0.0195f;
+                drawRect(x + padX, by, bw, 0.0075f, col::kBarTrackBg);
+                drawRect(x + padX, by, bw * frac, 0.0075f, st.seqStepUntilClimax ? col::kAccentPink : seqCol);
+            }
+        }
     }
 
     // Context-aware 65% Hotkey Strip (Bottom Center):
@@ -3754,10 +4666,16 @@ private:
                           k.autoLight.c_str(), k.hideAllUi.c_str(), k.photoMode.c_str());
         } else if (st.freeCamActive) {
             ctxAccent = col::kAccentTeal;
-            std::snprintf(ctxStrip, sizeof(ctxStrip),
-                          ru ? "FreeCam:  [WASD] Полёт  [Q/E] Верх/Низ  [N/M] Крен (0 Сброс)  [Tab] Орбита  [Колёсико/[ ]] Зум  [%s] Фото  [%s] Выход"
-                             : "FreeCam:  [WASD] Move  [Q/E] Up/Down  [N/M] Roll (0 Reset)  [Tab] Orbit  [Wheel/[ ]] Zoom  [%s] Photo  [%s] Exit",
-                          k.photoMode.c_str(), k.freeCam.c_str());
+            if (st.gamepadConnected) {
+                std::snprintf(ctxStrip, sizeof(ctxStrip),
+                              ru ? "FreeCam [Pad]:  [LS] Полёт  [RS] Обзор  [LT/RT] Низ/Верх  [LB+LT/RT] FOV  [Y] Орбита  [B/RB] Выход"
+                                 : "FreeCam [Pad]:  [LS] Move  [RS] Look/Orbit  [LT/RT] Down/Up  [LB+LT/RT] FOV  [Y] Orbit  [B/RB] Exit");
+            } else {
+                std::snprintf(ctxStrip, sizeof(ctxStrip),
+                              ru ? "FreeCam:  [WASD] Полёт  [Q/E] Верх/Низ  [N/M] Крен (0 Сброс)  [Tab] Орбита  [Колёсико/[ ]] Зум  [%s] Фото  [%s] Выход"
+                                 : "FreeCam:  [WASD] Move  [Q/E] Up/Down  [N/M] Roll (0 Reset)  [Tab] Orbit  [Wheel/[ ]] Zoom  [%s] Photo  [%s] Exit",
+                              k.photoMode.c_str(), k.freeCam.c_str());
+            }
         } else if (st.cinematicCamMode == 1) {
             ctxAccent = col::kAccentPurple;
             std::snprintf(ctxStrip, sizeof(ctxStrip),
@@ -3787,23 +4705,6 @@ private:
                               k.pullout.c_str());
             }
         }
-        if (st.aftercareActive) {
-            const size_t curLen = std::strlen(ctxStrip);
-            if (curLen + 1 < sizeof(ctxStrip)) {
-                std::snprintf(ctxStrip + curLen, sizeof(ctxStrip) - curLen,
-                              ru ? "   |   Aftercare: %s (%.0fs) [%s] Пропуск"
-                                 : "   |   Aftercare: %s (%.0fs) [%s] Skip",
-                              st.aftercareModeLabel.c_str(), st.aftercareRemainingSec, k.endScene.c_str());
-            }
-        } else if (st.socialIsPublic && (st.socialWatching > 0 || st.socialFilming > 0 || st.socialFleeing > 0)) {
-            const size_t curLen = std::strlen(ctxStrip);
-            if (curLen + 1 < sizeof(ctxStrip)) {
-                std::snprintf(ctxStrip + curLen, sizeof(ctxStrip) - curLen,
-                              ru ? "   |   Свидетели: %d см / %d съёмка / %d бегут"
-                                 : "   |   Bystanders: %d watch / %d film / %d flee",
-                              st.socialWatching, st.socialFilming, st.socialFleeing);
-            }
-        }
 
         const float ctxPad   = iconWidthForHeight(0.024f) * 1.8f;
         const float ctxTextW = static_cast<float>(utf8Codepoints(ctxStrip)) * iconWidthForHeight(0.0110f) * 0.72f;
@@ -3817,19 +4718,32 @@ private:
 
         // ---- 2. General Scene Controls Bar (Bottom Center) ----
         char strip[384];
-        std::snprintf(strip, sizeof(strip),
-                      "[%s] %s  [%s] %s  [%s] FreeCam  [%s][%s] %s  [%s] %s  [%s] %s  [%s] %s  [%s] %s  [%s] HUD  [%s] %s  [%s] %s",
-                      k.menuStart.c_str(), tr(Str::HudMenu),
-                      k.cinematicCam.c_str(), tr(Str::HudCine),
-                      k.freeCam.c_str(),
-                      k.speedDown.c_str(), k.speedUp.c_str(), tr(Str::HudSpeed),
-                      k.alignMenu.c_str(), tr(Str::HudAlign),
-                      k.searchMenu.c_str(), tr(Str::HudSearch),
-                      k.autoMode.c_str(), tr(Str::HudAuto),
-                      k.pullout.c_str(), tr(Str::HudPullout),
-                      k.toggleHud.c_str(),
-                      k.hideAllUi.c_str(), ru ? "Скрыть UI" : "Hide UI",
-                      k.endScene.c_str(), tr(Str::HudStop));
+        if (st.gamepadConnected) {
+            std::snprintf(strip, sizeof(strip),
+                          ru ? "[%s] %s  [LT/RT] %s  [RB] FreeCam  [LB] %s  [Y] Роли  [X] %s  [D-Up] %s  [D-Dn] %s  [LB+B] %s"
+                             : "[%s] %s  [LT/RT] %s  [RB] FreeCam  [LB] %s  [Y] Swap  [X] %s  [D-Up] %s  [D-Dn] %s  [LB+B] %s",
+                          st.gamepadChordLabel.c_str(), tr(Str::HudMenu),
+                          tr(Str::HudSpeed),
+                          tr(Str::HudCine),
+                          tr(Str::HudSearch),
+                          tr(Str::HudAuto),
+                          tr(Str::HudPullout),
+                          tr(Str::HudStop));
+        } else {
+            std::snprintf(strip, sizeof(strip),
+                          "[%s] %s  [%s] %s  [%s] FreeCam  [%s][%s] %s  [%s] %s  [%s] %s  [%s] %s  [%s] %s  [%s] HUD  [%s] %s  [%s] %s",
+                          k.menuStart.c_str(), tr(Str::HudMenu),
+                          k.cinematicCam.c_str(), tr(Str::HudCine),
+                          k.freeCam.c_str(),
+                          k.speedDown.c_str(), k.speedUp.c_str(), tr(Str::HudSpeed),
+                          k.alignMenu.c_str(), tr(Str::HudAlign),
+                          k.searchMenu.c_str(), tr(Str::HudSearch),
+                          k.autoMode.c_str(), tr(Str::HudAuto),
+                          k.pullout.c_str(), tr(Str::HudPullout),
+                          k.toggleHud.c_str(),
+                          k.hideAllUi.c_str(), ru ? "Скрыть UI" : "Hide UI",
+                          k.endScene.c_str(), tr(Str::HudStop));
+        }
 
         const float pad   = iconWidthForHeight(0.026f) * 1.8f;
         const float textW = static_cast<float>(utf8Codepoints(strip)) * iconWidthForHeight(0.0114f) * 0.72f;
@@ -3881,7 +4795,7 @@ private:
         constexpr float y = 0.045f;
         const float w = panelWidth(0.340f);
         constexpr float headerH = 0.056f;
-        constexpr float rowH    = 0.034f;
+        constexpr float rowH    = 0.036f;
         constexpr float footerH = 0.030f;
         constexpr int   kRows   = 12;
         constexpr float h       = headerH + kRows * rowH + footerH + 0.012f;
@@ -3918,6 +4832,9 @@ private:
         char catalogHint[48];
         std::snprintf(catalogHint, sizeof(catalogHint), tr(Str::CatalogCountFmt), st.loadedSceneCount);
 
+        char seqHint[32];
+        std::snprintf(seqHint, sizeof(seqHint), "%zu ▸", st.sequences ? st.sequences->size() : size_t{0});
+
         char furnHint[48];
         std::snprintf(furnHint, sizeof(furnHint), tr(Str::FurnNearbyFmt), st.nearbyFurniture.size());
 
@@ -3940,9 +4857,6 @@ private:
             std::snprintf(castHint, sizeof(castHint), "%s", ru ? "Нет пресетов" : "No presets");
         }
 
-        char worldHint[64];
-        std::snprintf(worldHint, sizeof(worldHint), "$%d • %zu BG ▸", st.walletCash, st.bgThreads.size());
-
         struct StartRow {
             const char* title;
             const char* rightBadge;
@@ -3955,10 +4869,10 @@ private:
             {tr(Str::Start3P),           npc3pHint,   (st.nearbyAdultNpcCount >= 2) ? col::kAccentPurple : col::kTextDim, "OStim/symbols/gender_mff"},
             {tr(Str::Start1P),           "1P",        col::kAccentBlue,  "OStim/symbols/gender_f"},
             {tr(Str::StartCatalog),      catalogHint, col::kAccentPurple, ""},
+            {sequencesTitle(),           seqHint,     col::kAccentGreen, ""},
             {tr(Str::StartFurniture),    furnHint,    col::kAccentAmber, "OStim/positional/squatting_f"},
             {tr(Str::StartAppearance),   "▸",         col::kAccentPink,  ""},
             {tr(Str::StartSavedChars),   savedHint,   col::kAccentPink,  ""},
-            {ru ? "Живой мир и геймплей" : "Living World", worldHint, col::kAccentGreen, ""},
             {tr(Str::StartSettings),     "INI",       col::kTextSecondary, ""},
             {tr(Str::StartKeybinds),     "KEY",       col::kAccentTeal, ""},
             {tr(Str::StartDumpSkeleton), "DEBUG",     col::kAccentTeal, ""},
@@ -4006,11 +4920,29 @@ private:
 
         const int  total         = compactActive ? navCount : (navCount + kSceneQuickActionCount);
         clampScroll(cursor, scroll, total);
+        const bool ru            = (i18n::getLang() == i18n::Lang::RU);
+        const char* descLine1    = nullptr;
+        const char* descLine2    = nullptr;
+        if (!compactActive && cursor >= navCount) {
+            const int actIdx = cursor - navCount;
+            if (actIdx == 12) {
+                descLine1 = ru ? "Авто-режим: ИИ сам выбирает позы, темп и развитие по возбуждению."
+                               : "Auto-Mode: AI picks poses, speed & pacing based on arousal.";
+                descLine2 = ru ? "Отличается от «Авто-переход Next» в Настройках (тот идёт строго по Next)."
+                               : "Unlike Auto-Next Stage in Settings, which only follows each stage's Next link.";
+            } else if (actIdx == 13) {
+                descLine1 = ru ? "Последовательности: запуск, запись с авто-обрезкой и конструктор очереди."
+                               : "Sequences: play, auto-trimmed recording & direct animation queue builder.";
+                descLine2 = ru ? "Можно набрать анимации из каталога сразу без ожидания проигрывания."
+                               : "Pick animations from the catalog straight into a queue without waiting.";
+            }
+        }
+        const float descH        = (descLine1 != nullptr) ? 0.034f : 0.0f;
         const int  visible       = std::min(total, kMaxVisibleRows);
         const bool hasDivider    = (!compactActive && navCount > 0 && scroll < navCount && (scroll + visible) > navCount);
         constexpr float sepGap   = 0.009f;
         const float listH        = static_cast<float>(std::max(1, visible)) * rowH + (hasDivider ? sepGap : 0.0f) + 0.010f;
-        const float h            = headerH + listH + footerH;
+        const float h            = headerH + listH + descH + footerH;
 
         drawFrameBox(x, y, w, h, col::kPanelBg, col::kBorder);
 
@@ -4101,14 +5033,23 @@ private:
                         rightCol = col::kAccentPink;
                         break;
                     }
-                    case 2:
+                    case 2: {
                         label = tr(Str::SceneUndressToggle);
-                        rightTxt = st.actorsUndressed ? tr(Str::StateUndressed) : tr(Str::StateDressed);
-                        rightCol = st.actorsUndressed ? col::kAccentPink : col::kTextDim;
+                        const char* stateLbl = st.actorsUndressed
+                                                   ? tr(Str::StateUndressed)
+                                                   : (st.actorsPartialUndressed
+                                                          ? (ru ? "ЧАСТИЧНО" : "PARTIAL")
+                                                          : tr(Str::StateDressed));
+                        rightTxt = std::string(stateLbl) +
+                                   (ru ? "  |  → Слоты/Пресеты ▸" : "  |  → Slots/Presets ▸");
+                        rightCol = st.actorsUndressed
+                                       ? col::kAccentPink
+                                       : (st.actorsPartialUndressed ? col::kAccentAmber : col::kAccentTeal);
                         break;
+                    }
                     case 3:
                         label = tr(Str::SceneCleanActors);
-                        rightTxt = "✦";
+                        rightTxt = (i18n::getLang() == i18n::Lang::RU) ? "✦  |  → Нанести OCum ▸" : "✦  |  → Apply OCum ▸";
                         rightCol = col::kAccentTeal;
                         break;
                     case 4:
@@ -4147,7 +5088,6 @@ private:
                         }
                         break;
                     case 8: {
-                        const bool ru = (i18n::getLang() == i18n::Lang::RU);
                         label = ru ? "Фоторежим и Свет (Студия)" : "PhotoMode & Studio Lighting";
                         if (st.photoFrozen) {
                             rightTxt = "FREEZE (" + k.photoMode + ") ▸";
@@ -4183,13 +5123,23 @@ private:
                                        : (std::string(tr(Str::Off)) + " (" + k.autoMode + ")");
                         rightCol = st.autoModeActive ? col::kAccentGreen : col::kTextDim;
                         break;
-                    case 13: {
-                        const bool isRu = (i18n::getLang() == i18n::Lang::RU);
-                        label = isRu ? "Живой мир / Пропы / Архив" : "Living World / Props / Archive";
-                        rightTxt = st.settings.privateMode ? (isRu ? "ПРИВАТ ▸" : "PRIVATE ▸") : "▸";
-                        rightCol = col::kAccentGreen;
+                    case 13:
+                        label = sequencesTitle();
+                        if (st.seqRecording) {
+                            rightTxt = st.seqRecArmed ? "● ARMED ▸" : "● REC ▸";
+                            rightCol = st.seqRecArmed ? col::kAccentAmber : col::kAccentRed;
+                        } else if (st.seqPlayingIdx >= 0) {
+                            rightTxt = std::string(st.seqPaused ? "II " : "") + std::to_string(st.seqStep) + "/" +
+                                       std::to_string(st.seqStepCount) + " ▸";
+                            rightCol = col::kAccentGreen;
+                        } else if (st.seqDraft.steps > 0) {
+                            rightTxt = "+" + std::to_string(st.seqDraft.steps) + " ▸";
+                            rightCol = col::kAccentTeal;
+                        } else {
+                            rightTxt = "▸";
+                            rightCol = col::kAccentGreen;
+                        }
                         break;
-                    }
                     case 14:
                         label = tr(Str::StartSettings);
                         rightTxt = "INI ▸";
@@ -4216,9 +5166,18 @@ private:
 
         drawScrollbar(x + w - 0.006f, listY, listH - 0.010f, scroll, visible, total);
 
+        if (descLine1 != nullptr) {
+            const float dy = y + h - footerH - descH;
+            drawRect(x, dy, w, descH, 0x0F172AE6u);
+            drawRect(x, dy, w, 0.0014f, col::kSeparator);
+            drawText(descLine1, x + 0.010f, dy + 0.0045f, 0.0102f, col::kTextPrimary, 0);
+            if (descLine2 != nullptr) {
+                drawText(descLine2, x + 0.010f, dy + 0.0180f, 0.0098f, col::kTextSecondary, 0);
+            }
+        }
+
         const float fy = y + h - footerH;
         drawRect(x, fy, w, footerH, col::kFooterBg);
-        const bool ru = (i18n::getLang() == i18n::Lang::RU);
         char foot[128];
         if (compactActive) {
             std::snprintf(foot, sizeof(foot),
@@ -4232,82 +5191,125 @@ private:
         drawText(foot, x + 0.008f, fy + 0.0065f, 0.0105f, col::kTextDim, 0);
     }
 
-    // 4. ALIGN_MENU (6-DOF Real-Time Alignment Editor)
-    void drawAlignMenu(const UiViewState& st, int cursor, int actorIdx, int stepIdx) {
+    // 4. ALIGN_MENU (Whole-Scene Move & Per-Actor 6-DOF Position Editor)
+    void drawAlignMenu(const UiViewState& st, int cursor, int targetIdx, int stepIdx) {
+        const bool wholeScene = (targetIdx <= 0);
+        const int  safeStep   = std::clamp(stepIdx, 0, kAlignStepCount - 1);
+        const int  rowCount   = wholeScene ? 9 : 13;
+
         const float x = panelWidth(0.018f);
         constexpr float y = 0.045f;
-        const float w = panelWidth(0.265f);
+        const float w = panelWidth(0.295f);
         constexpr float headerH = 0.056f;
         constexpr float rowH    = 0.036f;
         constexpr float footerH = 0.030f;
-        constexpr int   kRows   = 11;
-        constexpr float h       = headerH + kRows * rowH + footerH + 0.012f;
+        const float h           = headerH + static_cast<float>(rowCount) * rowH + footerH + 0.012f;
 
         using i18n::Str;
         using i18n::tr;
         drawFrameBox(x, y, w, h, col::kPanelBg, col::kBorder);
         drawPanelHeader(x, y, w, headerH, tr(Str::AlignTitle),
-                        tr(Str::AlignSubtitle), col::kAccentBlue);
-
-        AlignSlotView slot{};
-        if (!st.alignSlots.empty()) {
-            const size_t safeIdx = static_cast<size_t>(
-                std::clamp(actorIdx, 0, static_cast<int>(st.alignSlots.size()) - 1));
-            slot = st.alignSlots[safeIdx];
-        } else {
-            slot.label = std::string(tr(Str::ActorLabel)) + " 0";
-        }
+                        tr(Str::AlignSubtitle), wholeScene ? col::kAccentTeal : col::kAccentBlue);
 
         const char* uM = tr(Str::UnitMeters);
         char stepBuf[48];
         std::snprintf(stepBuf, sizeof(stepBuf), "◄ %.3f%s / %.0f° ►",
-                      kAlignPosSteps[stepIdx], uM, kAlignRotSteps[stepIdx]);
+                      kAlignPosSteps[safeStep], uM, kAlignRotSteps[safeStep]);
 
-        const std::string fallbackActor = std::string(tr(Str::ActorLabel)) + " " + std::to_string(actorIdx);
-        char valBuf[kRows][64];
-        std::snprintf(valBuf[0], sizeof(valBuf[0]), "◄ %s ►",
-                      slot.label.empty() ? fallbackActor.c_str() : slot.label.c_str());
-        std::snprintf(valBuf[1], sizeof(valBuf[1]), "%s", stepBuf);
-        std::snprintf(valBuf[2], sizeof(valBuf[2]), "◄ %+.3f %s ►", slot.offsetX, uM);
-        std::snprintf(valBuf[3], sizeof(valBuf[3]), "◄ %+.3f %s ►", slot.offsetY, uM);
-        std::snprintf(valBuf[4], sizeof(valBuf[4]), "◄ %+.3f %s ►", slot.offsetZ, uM);
-        std::snprintf(valBuf[5], sizeof(valBuf[5]), "◄ %+.1f° ►",  slot.rotation);
-        std::snprintf(valBuf[6], sizeof(valBuf[6]), "◄ %.2fx ►",   slot.scale);
-        if (slot.sosBend <= -10) {
-            std::snprintf(valBuf[7], sizeof(valBuf[7]), "◄ %s ►", tr(Str::AlignSosFlaccid));
+        constexpr int kMaxRows = 13;
+        char        valBuf[kMaxRows][64]{};
+        const char* labels[kMaxRows]{};
+
+        if (wholeScene) {
+            auto nz = [](float v) { return (std::fabs(v) < 5e-4f) ? 0.0f : v; };
+            auto nr = [](float v) { return (std::fabs(v) < 5e-2f) ? 0.0f : v; };
+            std::snprintf(valBuf[0], sizeof(valBuf[0]), "◄ %s ►", tr(Str::AlignAllScene));
+            std::snprintf(valBuf[1], sizeof(valBuf[1]), "%s", stepBuf);
+            std::snprintf(valBuf[2], sizeof(valBuf[2]), "◄ %+.3f %s ►", nz(st.sceneShiftX), uM);
+            std::snprintf(valBuf[3], sizeof(valBuf[3]), "◄ %+.3f %s ►", nz(st.sceneShiftY), uM);
+            std::snprintf(valBuf[4], sizeof(valBuf[4]), "◄ %+.3f %s ►", nz(st.sceneShiftZ), uM);
+            std::snprintf(valBuf[5], sizeof(valBuf[5]), "◄ %+.1f° ►",  nr(st.sceneShiftRot));
+            std::snprintf(valBuf[6], sizeof(valBuf[6]), "[Enter]");
+
+            labels[0] = tr(Str::AlignActor);
+            labels[1] = tr(Str::AlignStep);
+            labels[2] = tr(Str::AlignOffsetX);
+            labels[3] = tr(Str::AlignOffsetY);
+            labels[4] = tr(Str::AlignOffsetZ);
+            labels[5] = tr(Str::AlignRotation);
+            labels[6] = tr(Str::AlignResetScene);
+            std::snprintf(valBuf[7], sizeof(valBuf[7]), "[Enter]");
+            labels[7] = tr(Str::AlignCopyStages);
+            std::snprintf(valBuf[8], sizeof(valBuf[8]), "[Enter]");
+            labels[8] = tr(Str::AlignSave);
         } else {
-            std::snprintf(valBuf[7], sizeof(valBuf[7]), "◄ %+d ►", slot.sosBend);
-        }
-        std::snprintf(valBuf[8], sizeof(valBuf[8]), "[Enter]");
-        std::snprintf(valBuf[9], sizeof(valBuf[9]), "[Enter]");
+            const int actorSlot = targetIdx - 1;
+            AlignSlotView slot{};
+            if (!st.alignSlots.empty()) {
+                const size_t safeIdx = static_cast<size_t>(
+                    std::clamp(actorSlot, 0, static_cast<int>(st.alignSlots.size()) - 1));
+                slot = st.alignSlots[safeIdx];
+            } else {
+                slot.label = std::string(tr(Str::ActorLabel)) + " 0";
+            }
 
-        const char* labels[kRows] = {
-            tr(Str::AlignActor),
-            tr(Str::AlignStep),
-            tr(Str::AlignOffsetX),
-            tr(Str::AlignOffsetY),
-            tr(Str::AlignOffsetZ),
-            tr(Str::AlignRotation),
-            tr(Str::AlignScale),
-            tr(Str::AlignSosBend),
-            tr(Str::AlignReset),
-            tr(Str::AlignSave),
-        };
+            const std::string fallbackActor = std::string(tr(Str::ActorLabel)) + " " + std::to_string(actorSlot);
+            std::snprintf(valBuf[0], sizeof(valBuf[0]), "◄ %s ►",
+                          slot.label.empty() ? fallbackActor.c_str() : slot.label.c_str());
+            std::snprintf(valBuf[1], sizeof(valBuf[1]), "%s", stepBuf);
+            std::snprintf(valBuf[2], sizeof(valBuf[2]), "◄ %+.3f %s ►", slot.offsetX, uM);
+            std::snprintf(valBuf[3], sizeof(valBuf[3]), "◄ %+.3f %s ►", slot.offsetY, uM);
+            std::snprintf(valBuf[4], sizeof(valBuf[4]), "◄ %+.3f %s ►", slot.offsetZ, uM);
+            std::snprintf(valBuf[5], sizeof(valBuf[5]), "◄ %+.1f° ►",  slot.rotation);
+            std::snprintf(valBuf[6], sizeof(valBuf[6]), "◄ %+.1f° ►",  slot.tiltFwd);
+            std::snprintf(valBuf[7], sizeof(valBuf[7]), "◄ %+.1f° ►",  slot.tiltSide);
+            std::snprintf(valBuf[8], sizeof(valBuf[8]), "◄ %.2fx ►",   slot.scale);
+            if (slot.sosBend <= -10) {
+                std::snprintf(valBuf[9], sizeof(valBuf[9]), "◄ %s ►", tr(Str::AlignSosFlaccid));
+            } else {
+                std::snprintf(valBuf[9], sizeof(valBuf[9]), "◄ %+d ►", slot.sosBend);
+            }
+            for (int r = 10; r <= 12; ++r) std::snprintf(valBuf[r], sizeof(valBuf[r]), "[Enter]");
+
+            labels[0] = tr(Str::AlignActor);
+            labels[1] = tr(Str::AlignStep);
+            labels[2] = tr(Str::AlignOffsetX);
+            labels[3] = tr(Str::AlignOffsetY);
+            labels[4] = tr(Str::AlignOffsetZ);
+            labels[5] = tr(Str::AlignRotation);
+            labels[6] = tr(Str::AlignTiltFwd);
+            labels[7] = tr(Str::AlignTiltSide);
+            labels[8] = tr(Str::AlignScale);
+            labels[9] = tr(Str::AlignSosBend);
+            labels[10] = tr(Str::AlignReset);
+            labels[11] = tr(Str::AlignCopyStages);
+            labels[12] = tr(Str::AlignSave);
+        }
+
+        const int sepRow = wholeScene ? 6 : 10;
+        const uint32_t accent = wholeScene ? col::kAccentTeal : col::kAccentBlue;
+        const uint32_t selBg  = wholeScene ? 0x14B8A638u : 0x3B82F638u;
 
         const float listY = y + headerH + 0.006f;
-        for (int i = 0; i < kRows; ++i) {
+        for (int i = 0; i < rowCount; ++i) {
             const float ry = listY + static_cast<float>(i) * rowH;
             const bool sel = (i == cursor);
-            if (i == 8) {
+            if (i == sepRow) {
                 drawRect(x + 0.010f, ry - 0.001f, w - 0.020f, 0.0014f, col::kSeparator);
             }
             if (sel) {
-                drawRect(x + 0.006f, ry + 0.002f, w - 0.012f, rowH - 0.004f, 0x3B82F638u);
-                drawRect(x + 0.006f, ry + 0.002f, 0.0032f, rowH - 0.004f, col::kAccentBlue);
+                drawRect(x + 0.006f, ry + 0.002f, w - 0.012f, rowH - 0.004f, selBg);
+                drawRect(x + 0.006f, ry + 0.002f, 0.0032f, rowH - 0.004f, accent);
             }
-            const uint32_t vc = (i == 9) ? col::kAccentGreen
-                              : (i == 8) ? col::kAccentAmber
-                              : (sel ? col::kAccentBlue : col::kTextPrimary);
+            uint32_t vc = sel ? accent : col::kTextPrimary;
+            if (wholeScene) {
+                if (i == 0) vc = col::kAccentTeal;
+                else if (i == 6) vc = col::kAccentAmber;
+                else if (i == 8) vc = col::kAccentGreen;
+            } else {
+                if (i == 12) vc = col::kAccentGreen;
+                else if (i == 10) vc = col::kAccentAmber;
+            }
             drawText(labels[i], x + 0.014f, ry + 0.009f, 0.0140f,
                      sel ? col::kTextPrimary : col::kTextSecondary, 0);
             drawText(valBuf[i], x + w - 0.014f, ry + 0.009f, 0.0135f, vc, 2);
@@ -4319,13 +5321,19 @@ private:
                  x + 0.010f, fy + 0.007f, 0.0115f, col::kTextDim, 0);
     }
 
-    // 5. SEARCH_MENU (5,000+ Scene Categorized, Pack-Filtered & Text-Searchable Browser)
+    // 5. SEARCH_MENU (5,000+ Scene Categorized, Pack-Filtered & Text-Searchable Browser + Queue Picker)
     void drawSearchMenu(const UiViewState& st, int cursor, int scroll, SceneCategory cat, int packIdx,
                         const char* searchQuery, int searchQueryLen, bool searchTyping, ULONGLONG nowMs,
-                        SceneStage stage = SceneStage::ALL, int expandedIdx = -1) {
+                        SceneStage stage = SceneStage::ALL, int expandedIdx = -1,
+                        int queueTarget = kSeqEditNone) {
+        const bool ru = (i18n::getLang() == i18n::Lang::RU);
+        const bool queueMode = (queueTarget != kSeqEditNone);
+        const SequenceEntryView* qView = queueMode ? queueTargetView(st, queueTarget) : nullptr;
+        const int forceActors = queueMode ? queueForceActorCount(st, queueTarget) : 0;
+
         const float x = panelWidth(0.018f);
         constexpr float y = 0.045f;
-        const float w = panelWidth(0.320f);
+        const float w = panelWidth(queueMode ? 0.355f : 0.320f);
         constexpr float headerH    = 0.052f;
         constexpr float searchBarH = 0.028f;
         constexpr float tabsH      = 0.028f;
@@ -4339,7 +5347,7 @@ private:
 
         int found = 0;  // scenes matching the filters (rows of an unfolded sequence that do not match excluded)
         const auto filtered = filterScenes(st, cat, safePackIdx, searchQuery, searchQueryLen, stage, expandedIdx,
-                                           &found);
+                                           &found, forceActors);
         const int total   = static_cast<int>(filtered.size());
         clampScroll(cursor, scroll, total);
         const int visible = std::min(std::max(1, total), kMaxVisibleRows);
@@ -4350,15 +5358,37 @@ private:
         using i18n::tr;
         drawFrameBox(x, y, w, h, col::kPanelBg, col::kBorder);
 
-        char sub[160];
-        if (st.sceneActive) {
-            std::snprintf(sub, sizeof(sub), tr(Str::SearchSubActiveFmt),
-                          categoryLabel(cat), found, std::max(1, st.actorCount));
+        char sub[192];
+        if (queueMode) {
+            const int qSteps = qView ? qView->steps : 0;
+            if (qSteps > 0 && qView) {
+                const std::string lastNm = qView->stepViews.empty()
+                                               ? std::string()
+                                               : truncateUtf8(qView->stepViews.back().sceneName, 18);
+                std::snprintf(sub, sizeof(sub),
+                              ru ? "Очередь: %d шаг. (%dP · ~%s)  Посл.: %s"
+                                 : "Queue: %d st. (%dP · ~%s)  Last: %s",
+                              qSteps, std::max(1, qView->actorCount),
+                              formatMinSec(qView->totalSec).c_str(), lastNm.c_str());
+            } else {
+                std::snprintf(sub, sizeof(sub), "%s",
+                              ru ? "Очередь пуста — жмите Enter, чтобы добавить анимации"
+                                 : "Queue empty — press Enter to add animations (1 pass each)");
+            }
+            const char* qTitle = (queueTarget == kSeqEditDraft)
+                                     ? (ru ? "Конструктор очереди: выбор анимаций" : "Queue Builder: Pick Animations")
+                                     : (ru ? "Добавить шаги в последовательность" : "Add Steps to Sequence");
+            drawPanelHeader(x, y, w, headerH, qTitle, sub, col::kAccentGreen);
         } else {
-            std::snprintf(sub, sizeof(sub), tr(Str::SearchSubIdleFmt),
-                          categoryLabel(cat), found);
+            if (st.sceneActive) {
+                std::snprintf(sub, sizeof(sub), tr(Str::SearchSubActiveFmt),
+                              categoryLabel(cat), found, std::max(1, st.actorCount));
+            } else {
+                std::snprintf(sub, sizeof(sub), tr(Str::SearchSubIdleFmt),
+                              categoryLabel(cat), found);
+            }
+            drawPanelHeader(x, y, w, headerH, tr(Str::SearchTitle), sub, col::kAccentPurple);
         }
-        drawPanelHeader(x, y, w, headerH, tr(Str::SearchTitle), sub, col::kAccentPurple);
 
         // Text Search Bar right under Header
         const float sy = y + headerH + 0.004f;
@@ -4484,8 +5514,10 @@ private:
                     drawRect(x + 0.019f, ry, 0.0016f, rowH, col::kAccentTeal);
                 }
                 if (sel) {
-                    drawRect(x + 0.006f, ry + 0.0015f, w - 0.016f, rowH - 0.003f, 0xA855F738u);
-                    drawRect(x + 0.006f, ry + 0.0015f, 0.0032f, rowH - 0.003f, col::kAccentPurple);
+                    drawRect(x + 0.006f, ry + 0.0015f, w - 0.016f, rowH - 0.003f,
+                             queueMode ? 0x22C55E34u : 0xA855F738u);
+                    drawRect(x + 0.006f, ry + 0.0015f, 0.0032f, rowH - 0.003f,
+                             queueMode ? col::kAccentGreen : col::kAccentPurple);
                 }
 
                 const int tex = iconCache_.get(sc.iconPath);
@@ -4584,9 +5616,14 @@ private:
 
         const float fy = y + h - footerH;
         drawRect(x, fy, w, footerH, col::kFooterBg);
-        char foot[160];
+        char foot[192];
         if (searchTyping) {
             std::snprintf(foot, sizeof(foot), "%s", tr(Str::SearchFooterTyping));
+        } else if (queueMode) {
+            std::snprintf(foot, sizeof(foot),
+                          ru ? "Enter +Очередь  Shift+Enter Цепочка  Z Отмена  P Предпр.  Bksp Готово  %d/%d"
+                             : "Enter +Queue  Shift+Enter Chain  Z Undo  P Preview  Bksp Done  %d/%d",
+                          total > 0 ? (cursor + 1) : 0, total);
         } else if (searchQueryLen > 0) {
             std::snprintf(foot, sizeof(foot), tr(Str::SearchFooterQueryFmt),
                           total > 0 ? (cursor + 1) : 0, total);
@@ -4594,7 +5631,8 @@ private:
             std::snprintf(foot, sizeof(foot), tr(Str::SearchFooterDefaultFmt),
                           total > 0 ? (cursor + 1) : 0, total);
         }
-        drawText(foot, x + 0.008f, fy + 0.0065f, 0.0096f, searchTyping ? col::kAccentPink : col::kTextDim, 0);
+        drawText(foot, x + 0.008f, fy + 0.0065f, 0.0094f,
+                 searchTyping ? col::kAccentPink : (queueMode ? col::kAccentGreen : col::kTextDim), 0);
     }
 
     // 6. FURNITURE_MENU
@@ -4663,11 +5701,11 @@ private:
                  x + 0.010f, fy + 0.007f, 0.0115f, col::kTextDim, 0);
     }
 
-    // 7. SETTINGS_MENU (Categorized 6-Tab OStim MCM-Style Configuration)
+    // 7. SETTINGS_MENU (Categorized 7-Tab OStim MCM-Style Configuration)
     void drawSettingsMenu(const UiViewState& st, int cursor, int scroll, SettingsTab tab) {
         const float x = panelWidth(0.018f);
         constexpr float y = 0.045f;
-        const float w = panelWidth(0.335f);
+        const float w = panelWidth(0.365f);
         constexpr float headerH = 0.056f;
         constexpr float tabsH   = 0.030f;
         constexpr float rowH    = 0.034f;
@@ -4680,16 +5718,9 @@ private:
 
         const int visible = std::min(totalRows, kMaxVisibleRows);
         const float listH = static_cast<float>(visible) * rowH + 0.010f;
-        const bool isRu = (i18n::getLang() == i18n::Lang::RU);
-        const char* curDesc = nullptr;
-        if (cursor >= 0 && cursor < itemCount) {
-            const SettingItemDesc& cd = items[cursor];
-            if (cd.customDescRu && cd.customDescEn) {
-                curDesc = isRu ? cd.customDescRu : cd.customDescEn;
-            } else {
-                curDesc = i18n::settingDesc(cd.labelId);
-            }
-        }
+        const char* curDesc = (cursor >= 0 && cursor < itemCount)
+                                  ? i18n::settingDesc(items[cursor].labelId)
+                                  : nullptr;
         const float descH = (curDesc != nullptr) ? 0.030f : 0.0f;
         const float h     = headerH + tabsH + listH + descH + footerH;
 
@@ -4702,7 +5733,7 @@ private:
                       settingsTabLabel(tab), itemCount);
         drawPanelHeader(x, y, w, headerH, tr(Str::SettingsTitle), sub, col::kAccentTeal);
 
-        // 7-Tab Bar matching SEARCH_MENU visual style
+        // 6-Tab Bar matching SEARCH_MENU visual style
         const float ty = y + headerH + 0.004f;
         constexpr int nTabs = static_cast<int>(SettingsTab::COUNT);
         const float tabW = (w - 0.016f) / static_cast<float>(nTabs);
@@ -4715,7 +5746,7 @@ private:
             if (active) {
                 drawRect(tx + 0.001f, ty + tabsH - 0.0085f, tabW - 0.002f, 0.0025f, col::kAccentTeal);
             }
-            drawText(settingsTabLabel(stTab), tx + tabW * 0.5f, ty + 0.0045f, 0.0102f,
+            drawText(settingsTabLabel(stTab), tx + tabW * 0.5f, ty + 0.0050f, 0.0100f,
                      active ? col::kTextPrimary : col::kTextSecondary, 1);
         }
 
@@ -4765,21 +5796,67 @@ private:
                                              : tr(Str::VsuOff);
                 std::snprintf(val, sizeof(val), "◄ %s ►", mTxt);
                 vc = (mv == 0) ? col::kTextDim : col::kAccentPink;
+            } else if (desc.kind == SettingKind::IntAutoCount && desc.iField != nullptr) {
+                const int iv = std::clamp(c.*(desc.iField),
+                                          static_cast<int>(std::lround(desc.minVal)),
+                                          static_cast<int>(std::lround(desc.maxVal)));
+                if (iv <= 0) {
+                    std::snprintf(val, sizeof(val), "◄ %s ►", tr(Str::LangAuto));
+                    vc = col::kAccentTeal;
+                } else {
+                    std::snprintf(val, sizeof(val), "◄ %d ►", iv);
+                    vc = col::kAccentPink;
+                }
+            } else if (desc.kind == SettingKind::VoicePackFemale || desc.kind == SettingKind::VoicePackMale) {
+                const bool isFem = (desc.kind == SettingKind::VoicePackFemale);
+                const auto& opts = isFem ? view_.voicePacksFemale : view_.voicePacksMale;
+                const std::string& curPack = isFem ? c.voicePackFemale : c.voicePackMale;
+                const bool ru = (i18n::getLang() == i18n::Lang::RU);
+                if (opts.size() <= 1) {
+                    std::snprintf(val, sizeof(val), "%s", ru ? "По умолчанию (нет паков)" : "Default (no packs)");
+                    vc = col::kTextDim;
+                } else {
+                    std::string disp = curPack.empty() ? "default" : curPack;
+                    if (_stricmp(disp.c_str(), "default") == 0) {
+                        disp = ru ? "По умолчанию" : "Default";
+                        vc = col::kAccentTeal;
+                    } else if (_stricmp(disp.c_str(), "random") == 0) {
+                        disp = ru ? "Случайный" : "Random";
+                        vc = col::kAccentAmber;
+                    } else {
+                        disp = truncateUtf8(disp, 18);
+                        vc = col::kAccentPink;
+                    }
+                    std::snprintf(val, sizeof(val), "◄ %s ►", disp.c_str());
+                }
+            } else if (desc.kind == SettingKind::GamepadMenuChord && desc.iField != nullptr) {
+                const int iv = std::clamp(c.*(desc.iField), 0, gamepad::kChordCount - 1);
+                std::snprintf(val, sizeof(val), "◄ %s ►", gamepad::menuChordLabel(iv));
+                vc = col::kAccentPink;
+            } else if (desc.kind == SettingKind::GamepadEndScene && desc.iField != nullptr) {
+                const int iv = std::clamp(c.*(desc.iField), 0, gamepad::kEndBindCount - 1);
+                const char* lbl = (iv == gamepad::kEndDisabled) ? tr(Str::Off) : gamepad::endSceneBindLabel(iv);
+                std::snprintf(val, sizeof(val), "◄ %s ►", lbl);
+                vc = (iv == gamepad::kEndDisabled) ? col::kTextDim : col::kAccentAmber;
+            } else if (desc.kind == SettingKind::GamepadSpeedBind && desc.iField != nullptr) {
+                const int iv = std::clamp(c.*(desc.iField), 0, gamepad::kSpeedPresetCount - 1);
+                const char* lbl = (iv == gamepad::kSpeedOff) ? tr(Str::Off) : gamepad::speedBindLabel(iv);
+                std::snprintf(val, sizeof(val), "◄ %s ►", lbl);
+                vc = (iv == gamepad::kSpeedOff) ? col::kTextDim : col::kAccentTeal;
+            } else if (desc.kind == SettingKind::GamepadActionBind && desc.iField != nullptr) {
+                const int iv = std::clamp(c.*(desc.iField), 0, gamepad::kBindCount - 1);
+                const char* lbl = (iv == gamepad::kBindNone) ? tr(Str::Off) : gamepad::actionBindLabel(iv);
+                std::snprintf(val, sizeof(val), "◄ %s ►", lbl);
+                vc = (iv == gamepad::kBindNone) ? col::kTextDim : col::kAccentTeal;
+            } else if (desc.kind == SettingKind::GamepadQuickAlign && desc.iField != nullptr) {
+                const int iv = std::clamp(c.*(desc.iField), 0, gamepad::kQuickAlignCount - 1);
+                const char* lbl = (iv == gamepad::kQuickAlignOff) ? tr(Str::Off) : gamepad::quickAlignModeLabel(iv);
+                std::snprintf(val, sizeof(val), "◄ %s ►", lbl);
+                vc = (iv == gamepad::kQuickAlignOff) ? col::kTextDim : col::kAccentPink;
             } else if (desc.kind == SettingKind::Bool && desc.bField != nullptr) {
                 const bool bv = c.*(desc.bField);
                 std::snprintf(val, sizeof(val), "%s", boolTxt(bv));
                 vc = boolCol(bv);
-            } else if (desc.kind == SettingKind::IntCount && desc.iField != nullptr) {
-                std::snprintf(val, sizeof(val), "◄ %d ►", c.*(desc.iField));
-            } else if (desc.kind == SettingKind::IntDollars && desc.iField != nullptr) {
-                std::snprintf(val, sizeof(val), "◄ $%d ►", c.*(desc.iField));
-                vc = col::kAccentAmber;
-            } else if (desc.kind == SettingKind::AftercareEnum && desc.iField != nullptr) {
-                const int m = std::clamp(c.*(desc.iField), 0, 4);
-                static const char* kEnModes[5] = {"Auto", "Cuddle", "Sleep", "Smoke", "Redress"};
-                static const char* kRuModes[5] = {"Авто", "Объятия", "Сон", "Перекур", "Одевание"};
-                std::snprintf(val, sizeof(val), "◄ %s ►", isRu ? kRuModes[m] : kEnModes[m]);
-                vc = col::kAccentPink;
             } else if (desc.fField != nullptr) {
                 const float fv = c.*(desc.fField);
                 switch (desc.kind) {
@@ -4813,10 +5890,7 @@ private:
                 }
             }
 
-            const char* lblTxt = (desc.customRu && desc.customEn)
-                                     ? (isRu ? desc.customRu : desc.customEn)
-                                     : tr(desc.labelId);
-            drawText(lblTxt, x + 0.014f, ry + 0.008f, 0.0136f,
+            drawText(tr(desc.labelId), x + 0.014f, ry + 0.008f, 0.0136f,
                      sel ? col::kTextPrimary : col::kTextSecondary, 0);
             drawText(val, x + w - 0.016f, ry + 0.0085f, 0.0130f, vc, 2);
         }
@@ -5285,8 +6359,10 @@ private:
         const int  safeSaved  = (savedCount > 0) ? std::clamp(savedIdx, 0, savedCount - 1) : 0;
         const int  safeCast   = (castCount > 0)  ? std::clamp(castPresetIdx, 0, castCount - 1) : 0;
 
-        ActorsRowKind rows[16];
-        const int totalRows = buildActorsRows(inScene, st.playerHiddenForScene, rows);
+        const bool selIsMale = inScene && safeTarget >= 0 && safeTarget < actorCount &&
+                               !st.actors[static_cast<size_t>(safeTarget)].isFemale;
+        ActorsRowKind rows[20];
+        const int totalRows = buildActorsRows(inScene, st.playerHiddenForScene, selIsMale, rows);
         clampScroll(cursor, scroll, totalRows);
 
         const float x            = panelWidth(0.018f);
@@ -5406,6 +6482,44 @@ private:
                     std::snprintf(val, sizeof(val), "◄ [%d/%d] %s ►",
                                   safeTarget + 1, actorCount, nm.c_str());
                     valCol = a.isFemale ? col::kAccentPink : col::kAccentBlue;
+                    break;
+                }
+
+                case ActorsRowKind::ActorVoiceVol: {
+                    lbl = tr(Str::ActorsRowVoiceVol);
+                    const ActorHudView& a = st.actors[static_cast<size_t>(safeTarget)];
+                    const float globalVol = a.isFemale ? st.settings.femaleVoiceVolume : st.settings.maleVoiceVolume;
+                    if (a.voiceVolumeOverride < 0.0f) {
+                        const int gPct = static_cast<int>(std::lround(std::clamp(globalVol, 0.0f, 1.0f) * 100.0f));
+                        std::snprintf(val, sizeof(val),
+                                      ru ? "◄ По умолчанию (%d%%) ►" : "◄ Default (%d%%) ►", gPct);
+                        valCol = col::kAccentTeal;
+                    } else if (a.voiceVolumeOverride <= 0.001f) {
+                        std::snprintf(val, sizeof(val),
+                                      ru ? "◄ Выкл (вручную) ►" : "◄ Muted (custom) ►");
+                        valCol = col::kAccentRed;
+                    } else {
+                        const int cPct = static_cast<int>(std::lround(std::clamp(a.voiceVolumeOverride, 0.0f, 1.0f) * 100.0f));
+                        std::snprintf(val, sizeof(val),
+                                      ru ? "◄ %d%% (вручную) ►" : "◄ %d%% (custom) ►", cPct);
+                        valCol = col::kAccentAmber;
+                    }
+                    break;
+                }
+
+                case ActorsRowKind::ActorErection: {
+                    lbl = tr(Str::ActorsRowErection);
+                    const ActorHudView& a = st.actors[static_cast<size_t>(safeTarget)];
+                    if (a.erectionOverride == 1) {
+                        std::snprintf(val, sizeof(val), ru ? "◄ Вкл (принуд.) ►" : "◄ Erect (forced) ►");
+                        valCol = col::kAccentPink;
+                    } else if (a.erectionOverride == 2) {
+                        std::snprintf(val, sizeof(val), ru ? "◄ Выкл (принуд.) ►" : "◄ Flaccid (forced) ►");
+                        valCol = col::kAccentAmber;
+                    } else {
+                        std::snprintf(val, sizeof(val), ru ? "◄ Авто (PPA) ►" : "◄ Auto (PPA) ►");
+                        valCol = col::kAccentTeal;
+                    }
                     break;
                 }
 
@@ -5568,6 +6682,14 @@ private:
                                : "Delete the selected cast preset";
                     break;
                 case ActorsRowKind::SceneChar:       desc1 = tr(Str::ActorsDescSceneChar); break;
+                case ActorsRowKind::ActorVoiceVol:
+                    desc1 = ru ? "◄/► громкость этого персонажа (выше общей по полу) • Enter — сбросить на «По умолчанию»"
+                               : "◄/► per-actor voice volume (overrides global gender volume) • Enter — reset to Default";
+                    break;
+                case ActorsRowKind::ActorErection:
+                    desc1 = ru ? "◄/► ручное управление эрекцией актёра (Авто PPA / Вкл / Выкл) — удобно для MxM сцен"
+                               : "◄/► manual per-actor erection override (Auto PPA / Erect / Flaccid) — ideal for MxM scenes";
+                    break;
                 case ActorsRowKind::Save1to1:        desc1 = tr(Str::ActorsDescSave1to1); break;
                 case ActorsRowKind::SavePlayer1to1:  desc1 = tr(Str::ActorsDescSavePlayer1to1); break;
                 case ActorsRowKind::RemoveFromScene: desc1 = tr(Str::ActorsDescRemoveFromScene); break;
@@ -5643,197 +6765,6 @@ private:
         const float ay = by + boxH - 0.0015f;
         drawText("▼", ax + 0.0008f, ay + 0.0012f, 0.0155f, 0x000000CCu, 1);
         drawText("▼", ax, ay, 0.0155f, accent, 1);
-    }
-
-    // 11. LIVING_WORLD_MENU (Block 5: Multi-Thread, Social/Privacy, Romance/Escort, Archive, OEquip/Vehicle)
-    void drawLivingWorldMenu(const UiViewState& st, int cursor, int scroll, int tab, int serviceLoc) {
-        const bool ru = (i18n::getLang() == i18n::Lang::RU);
-        const float x = panelWidth(0.018f);
-        constexpr float y = 0.045f;
-        const float w = panelWidth(0.385f);
-        constexpr float headerH = 0.056f;
-        constexpr float tabsH   = 0.030f;
-        constexpr float infoH   = 0.052f;
-        constexpr float rowH    = 0.034f;
-        constexpr float footerH = 0.030f;
-
-        struct LwRow {
-            std::string left;
-            std::string right;
-            uint32_t    rightCol = col::kAccentTeal;
-        };
-        std::vector<LwRow> rows;
-        std::string infoLine1, infoLine2;
-
-        if (tab == 0) {
-            char b1[128], b2[128];
-            std::snprintf(b1, sizeof(b1), ru ? "Фоновые пары: %zu/%d   |   Приватность: %s"
-                                             : "BG Couples: %zu/%d   |   Privacy: %s",
-                          st.bgThreads.size(), st.settings.bgNpcMaxThreads,
-                          st.settings.privateMode ? (ru ? "ВКЛ" : "ON") : (st.socialIsPublic ? (ru ? "ПУБЛИЧНО" : "PUBLIC") : (ru ? "ВНУТРИ" : "INDOOR")));
-            std::snprintf(b2, sizeof(b2), ru ? "Свидетели: %d см, %d съёмка, %d бегут   |   Розыск: %d*"
-                                             : "Witnesses: %d watch, %d film, %d flee   |   Wanted: %d*",
-                          st.socialWatching, st.socialFilming, st.socialFleeing, st.socialWantedStars);
-            infoLine1 = b1;
-            infoLine2 = b2;
-
-            rows.push_back({ru ? "Авто-сцены NPC (ONights)" : "Autonomous NPC Scenes (ONights)",
-                            st.settings.enableBgNpcScenes ? (ru ? "ВКЛ" : "ON") : (ru ? "ВЫКЛ" : "OFF"),
-                            st.settings.enableBgNpcScenes ? col::kAccentGreen : col::kTextDim});
-            rows.push_back({ru ? "Запустить фоновую сцену NPC рядом" : "Spawn Nearby Background NPC Scene", "[Enter]", col::kAccentPink});
-            rows.push_back({ru ? "Приватный режим (игнор прохожих)" : "Private Mode (Ignore Bystanders)",
-                            st.settings.privateMode ? (ru ? "ВКЛ" : "ON") : (ru ? "ВЫКЛ" : "OFF"),
-                            st.settings.privateMode ? col::kAccentGreen : col::kAccentAmber});
-            rows.push_back({ru ? "Остановить все фоновые сцены" : "Stop All Background Scenes",
-                            std::to_string(st.bgThreads.size()), col::kAccentRed});
-            for (const auto& bg : st.bgThreads) {
-                char lbuf[96], rbuf[64];
-                std::snprintf(lbuf, sizeof(lbuf), "#%d: %s (%dP, %.0fm)",
-                              bg.index + 1, truncateUtf8(bg.sceneName.empty() ? "Scene" : bg.sceneName, 20).c_str(),
-                              bg.actorCount, bg.distMeters);
-                std::snprintf(rbuf, sizeof(rbuf), "%s", ru ? "Enter Войти / ◄► Стоп" : "Enter Join / ◄► Stop");
-                rows.push_back({lbuf, rbuf, col::kAccentPurple});
-            }
-        } else if (tab == 1) {
-            char b1[128], b2[128];
-            if (st.hasNearestNpc) {
-                std::snprintf(b1, sizeof(b1), "%s  •  %s (%d)  •  %d %s",
-                              truncateUtf8(st.nearestNpcName.empty() ? "NPC" : st.nearestNpcName, 18).c_str(),
-                              st.nearestNpcTier.empty() ? "Stranger" : st.nearestNpcTier.c_str(),
-                              st.nearestNpcAffinity, st.nearestNpcEncounters, ru ? "встр." : "enc.");
-            } else {
-                std::snprintf(b1, sizeof(b1), "%s", ru ? "Подойдите ближе к взрослому NPC" : "Move closer to an adult NPC");
-            }
-            std::snprintf(b2, sizeof(b2), ru ? "Кошелёк: $%d   |   Заработано: $%d   |   Контракт: %s"
-                                             : "Wallet: $%d   |   Earned: $%d   |   Contract: %s",
-                          st.walletCash, st.totalEarned,
-                          st.activeContractLabel.empty() ? "-" : st.activeContractLabel.c_str());
-            infoLine1 = b1;
-            infoLine2 = b2;
-
-            static const char* kLocEn[3] = {"Current Spot", "Nearest Bed", "Nearest Vehicle"};
-            static const char* kLocRu[3] = {"Текущее место", "Ближ. кровать", "Ближ. авто"};
-            const int loc = std::clamp(serviceLoc, 0, 2);
-
-            rows.push_back({ru ? "Флиртовать с ближайшим NPC" : "Flirt with Nearest NPC", "+12", col::kAccentPink});
-            rows.push_back({ru ? "Подарить подарок NPC" : "Give Gift to Nearest NPC", "-$120 / +22", col::kAccentAmber});
-            rows.push_back({ru ? "Пригласить (OStim On Demand)" : "Romantic Invite (On Demand)",
-                            st.nearestNpcAffinity >= 25 ? (ru ? "Готов ▸" : "Ready ▸") : (ru ? "Нужно 25+" : "Need 25+"),
-                            st.nearestNpcAffinity >= 25 ? col::kAccentGreen : col::kTextDim});
-            rows.push_back({ru ? "Локация для встречи" : "Preferred Location",
-                            std::string("◄ ") + (ru ? kLocRu[loc] : kLocEn[loc]) + " ►", col::kAccentBlue});
-            char hireBuf[32], workBuf[32];
-            std::snprintf(hireBuf, sizeof(hireBuf), "-$%d", st.nearestNpcHirePrice);
-            std::snprintf(workBuf, sizeof(workBuf), "+$%d+", st.nearestNpcEscortPay);
-            rows.push_back({ru ? "Нанять NPC (OProstitution)" : "Hire NPC for Cash", hireBuf, col::kAccentAmber});
-            rows.push_back({ru ? "Заработать эскортом" : "Work as Escort for Cash", workBuf, col::kAccentGreen});
-        } else if (tab == 2) {
-            char b1[128], b2[128];
-            std::snprintf(b1, sizeof(b1), ru ? "Сцен: %d  •  Оргазмов: %d  •  Время: %d мин  •  Фото: %d"
-                                             : "Scenes: %d  •  Climaxes: %d  •  Time: %d min  •  Shots: %d",
-                          st.archiveTotalScenes, st.archiveTotalClimaxes, st.archiveTotalMinutes, st.archiveShotsCaptured);
-            std::snprintf(b2, sizeof(b2), ru ? "Топ: %s  |  Мебель: %s  |  Партнёр: %s"
-                                             : "Fav: %s  |  Furn: %s  |  Partner: %s",
-                          truncateUtf8(st.archiveFavScene.empty() ? "-" : st.archiveFavScene, 14).c_str(),
-                          st.archiveFavFurniture.empty() ? "-" : st.archiveFavFurniture.c_str(),
-                          truncateUtf8(st.archiveFavPartner.empty() ? "-" : st.archiveFavPartner, 12).c_str());
-            infoLine1 = b1;
-            infoLine2 = b2;
-
-            rows.push_back({ru ? "Сделать скриншот на память сейчас" : "Capture Memory Screenshot Now", "[Enter]", col::kAccentPink});
-            for (const auto& d : st.archiveRecentDiary) {
-                char lbuf[96], rbuf[64];
-                std::snprintf(lbuf, sizeof(lbuf), "%s — %s",
-                              truncateUtf8(d.partners, 16).c_str(),
-                              truncateUtf8(d.sceneName, 18).c_str());
-                std::snprintf(rbuf, sizeof(rbuf), "%s (%ds, %d★)", d.furnitureType.c_str(), d.durationSec, d.climaxes);
-                rows.push_back({lbuf, rbuf, col::kTextSecondary});
-            }
-        } else {
-            char b1[128], b2[128];
-            std::snprintf(b1, sizeof(b1), ru ? "Экипировано (OEquip): %s" : "Equipped (OEquip): %s",
-                          truncateUtf8(st.equippedPropsSummary.empty() ? "None" : st.equippedPropsSummary, 34).c_str());
-            std::snprintf(b2, sizeof(b2), ru ? "Авто-сцена: %s   |   Aftercare: %s"
-                                             : "Vehicle Scene: %s   |   Aftercare: %s",
-                          st.sceneOnVehicle ? (ru ? "ДА" : "YES") : (ru ? "НЕТ" : "NO"),
-                          st.aftercareActive ? st.aftercareModeLabel.c_str() : "-");
-            infoLine1 = b1;
-            infoLine2 = b2;
-
-            const bool s1 = (st.actorStraponMask & 1u) != 0;
-            const bool s2 = (st.actorStraponMask & 2u) != 0;
-            rows.push_back({ru ? "Страпон — Актёр 1" : "Toggle Strapon — Actor 1", s1 ? (ru ? "ВКЛ" : "ON") : (ru ? "ВЫКЛ" : "OFF"), s1 ? col::kAccentPink : col::kTextDim});
-            rows.push_back({ru ? "Страпон — Актёр 2" : "Toggle Strapon — Actor 2", s2 ? (ru ? "ВКЛ" : "ON") : (ru ? "ВЫКЛ" : "OFF"), s2 ? col::kAccentPink : col::kTextDim});
-            rows.push_back({ru ? "Выдать проп: Игрушка (Toy)" : "Equip Prop: Toy / Vibrator", "[Enter]", col::kAccentPurple});
-            rows.push_back({ru ? "Выдать проп: Повязка на глаза" : "Equip Prop: Blindfold", "[Enter]", col::kAccentPurple});
-            rows.push_back({ru ? "Выдать проп: Наручники" : "Equip Prop: Handcuffs", "[Enter]", col::kAccentPurple});
-            rows.push_back({ru ? "Выдать проп: Сигарета" : "Equip Prop: Cigarette", "[Enter]", col::kAccentAmber});
-            rows.push_back({ru ? "Снять все пропы и страпоны" : "Clear All Scene Props", "[Enter]", col::kAccentRed});
-            rows.push_back({ru ? "Раскачивание подвески авто" : "Vehicle Suspension Rocking",
-                            st.settings.enableVehicleRocking ? (ru ? "ВКЛ" : "ON") : (ru ? "ВЫКЛ" : "OFF"),
-                            st.settings.enableVehicleRocking ? col::kAccentGreen : col::kTextDim});
-            rows.push_back({ru ? "Пропустить активный Aftercare" : "Skip Active Aftercare",
-                            st.aftercareActive ? (ru ? "АКТИВЕН" : "ACTIVE") : "-",
-                            st.aftercareActive ? col::kAccentAmber : col::kTextDim});
-        }
-
-        const int totalRows = static_cast<int>(rows.size());
-        clampScroll(cursor, scroll, std::max(1, totalRows));
-        const int visible = std::min(std::max(1, totalRows), kMaxVisibleRows);
-        const float listH = static_cast<float>(visible) * rowH + 0.010f;
-        const float h     = headerH + tabsH + infoH + listH + footerH;
-
-        drawFrameBox(x, y, w, h, col::kPanelBg, col::kBorder);
-        drawPanelHeader(x, y, w, headerH,
-                        ru ? "Живой мир (Блок 5)" : "Living World (Block 5)",
-                        ru ? "ONights • OCrime • Aftercare • Романтика • Архив • OEquip • Авто"
-                           : "ONights • OCrime • Aftercare • Romance • Archive • OEquip • Vehicles",
-                        col::kAccentGreen);
-
-        static const char* kTabsEn[4] = {"World", "Romance", "Archive", "OEquip"};
-        static const char* kTabsRu[4] = {"Мир/NPC", "Романтика", "Архив", "Пропы"};
-        const float ty = y + headerH + 0.004f;
-        const float tabW = (w - 0.016f) / 4.0f;
-        for (int t = 0; t < 4; ++t) {
-            const bool active = (t == tab);
-            const float tx = x + 0.008f + static_cast<float>(t) * tabW;
-            drawRect(tx + 0.001f, ty, tabW - 0.002f, tabsH - 0.006f,
-                     active ? 0x22C55E44u : col::kTabInactiveBg);
-            if (active) {
-                drawRect(tx + 0.001f, ty + tabsH - 0.0085f, tabW - 0.002f, 0.0025f, col::kAccentGreen);
-            }
-            drawText(ru ? kTabsRu[t] : kTabsEn[t], tx + tabW * 0.5f, ty + 0.0045f, 0.0114f,
-                     active ? col::kTextPrimary : col::kTextSecondary, 1);
-        }
-
-        // Info summary card
-        const float iy = y + headerH + tabsH + 0.003f;
-        drawRect(x + 0.008f, iy, w - 0.016f, infoH - 0.004f, 0x111827CCu);
-        drawText(infoLine1.c_str(), x + 0.014f, iy + 0.006f, 0.0118f, col::kTextPrimary, 0);
-        drawText(infoLine2.c_str(), x + 0.014f, iy + 0.025f, 0.0110f, col::kTextSecondary, 0);
-
-        const float listY = iy + infoH + 0.002f;
-        for (int vi = 0; vi < visible && (scroll + vi) < totalRows; ++vi) {
-            const int idx = scroll + vi;
-            const float ry = listY + static_cast<float>(vi) * rowH;
-            const bool sel = (idx == cursor);
-            if (sel) {
-                drawRect(x + 0.006f, ry + 0.0015f, w - 0.016f, rowH - 0.003f, 0x22C55E30u);
-                drawRect(x + 0.006f, ry + 0.0015f, 0.0032f, rowH - 0.003f, col::kAccentGreen);
-            }
-            drawText(rows[static_cast<size_t>(idx)].left.c_str(), x + 0.014f, ry + 0.008f, 0.0130f,
-                     sel ? col::kTextPrimary : col::kTextSecondary, 0);
-            drawText(rows[static_cast<size_t>(idx)].right.c_str(), x + w - 0.014f, ry + 0.0085f, 0.0118f,
-                     rows[static_cast<size_t>(idx)].rightCol, 2);
-        }
-
-        drawScrollbar(x + w - 0.006f, listY, listH - 0.010f, scroll, visible, totalRows);
-
-        const float fy = y + h - footerH;
-        drawRect(x, fy, w, footerH, col::kFooterBg);
-        drawText(ru ? "Q/E Вкладка   Enter Действие   ◄► Выбор   Esc Назад"
-                    : "Q/E Tab   Enter Action   ◄► Adjust   Esc Back",
-                 x + 0.010f, fy + 0.007f, 0.0115f, col::kTextDim, 0);
     }
 
     static const char* lightPresetLabel(int p, bool ru) {
@@ -5978,7 +6909,7 @@ private:
                         vc = boolCol(st.dofEnabled);
                         break;
                     case 4:
-                        lbl = ru ? "Автофокус на глаза актёра" : "DoF Auto-Focus on Eyes";
+                        lbl = ru ? "Автофокус (взгляд камеры)" : "DoF Auto-Focus (Camera Gaze)";
                         std::snprintf(val, sizeof(val), "%s", boolTxt(st.dofAutoFocus));
                         vc = boolCol(st.dofAutoFocus);
                         break;
@@ -5998,7 +6929,7 @@ private:
                         vc = col::kAccentPurple;
                         break;
                     case 7:
-                        lbl = ru ? "DoF в режиме Кино (Director)" : "DoF in Cinematic Director";
+                        lbl = ru ? "DoF в режиме Кино / 1-е лицо" : "DoF in Cinematic / POV";
                         std::snprintf(val, sizeof(val), "%s", boolTxt(st.dofDirectorEnabled));
                         vc = boolCol(st.dofDirectorEnabled);
                         break;
@@ -6009,7 +6940,9 @@ private:
                                                       : (std::string(i18n::tr(i18n::Str::ActorLabel)) + " " + std::to_string(safeActor + 1));
                         std::snprintf(val, sizeof(val), "◄ [%d/%d] %s ►", safeActor + 1, actorCount,
                                       truncateUtf8(aName, 16).c_str());
-                        vc = col::kAccentPink;
+                        vc = (safeActor < static_cast<int>(st.actors.size()) && st.actors[static_cast<size_t>(safeActor)].isFemale)
+                                 ? col::kAccentPink
+                                 : col::kAccentBlue;
                         break;
                     }
                     case 9: {
@@ -6109,8 +7042,546 @@ private:
                  x + 0.010f, fy + 0.007f, 0.0108f, col::kTextDim, 0);
     }
 
+    static const char* clothSlotLabel(vsu::ClothSlot sl) {
+        using i18n::Str;
+        using i18n::tr;
+        switch (sl) {
+            case vsu::ClothSlot::Headgear:   return tr(Str::SlotHeadgear);
+            case vsu::ClothSlot::OuterUpper: return tr(Str::SlotOuterUpper);
+            case vsu::ClothSlot::Hands:      return tr(Str::SlotHands);
+            case vsu::ClothSlot::BodyGear:   return tr(Str::SlotBodyGear);
+            case vsu::ClothSlot::MidUpper:   return tr(Str::SlotMidUpper);
+            case vsu::ClothSlot::MidLower:   return tr(Str::SlotMidLower);
+            case vsu::ClothSlot::Shoes:      return tr(Str::SlotShoes);
+            case vsu::ClothSlot::Socks:      return tr(Str::SlotSocks);
+            case vsu::ClothSlot::UnderUpper: return tr(Str::SlotUnderUpper);
+            case vsu::ClothSlot::UnderLower: return tr(Str::SlotUnderLower);
+            default:                         return "";
+        }
+    }
+
+    static std::string formatMinSec(int sec) {
+        char b[24];
+        std::snprintf(b, sizeof(b), "%d:%02d", std::max(0, sec) / 60, std::max(0, sec) % 60);
+        return b;
+    }
+
+    void drawSequencesMenu(const UiViewState& st, int cursor, int scroll,
+                           int editIdx, int delConfirmIdx, ULONGLONG delConfirmMs, ULONGLONG nowMs) {
+        const bool ru        = (i18n::getLang() == i18n::Lang::RU);
+        const int  listCount = st.sequences ? static_cast<int>(st.sequences->size()) : 0;
+
+        // Inline step editor / Draft Queue Builder view
+        if (editIdx == kSeqEditDraft || (editIdx >= 0 && editIdx < listCount)) {
+            const bool isDraft = (editIdx == kSeqEditDraft);
+            const SequenceEntryView& e = isDraft ? st.seqDraft
+                                                 : (*st.sequences)[static_cast<size_t>(editIdx)];
+            const bool editable = isDraft || e.editable;
+            const int stepCount = static_cast<int>(e.stepViews.size());
+            const int total     = kSeqEditFirstRow + stepCount;
+            clampScroll(cursor, scroll, total);
+
+            const float x = panelWidth(0.018f);
+            constexpr float y       = 0.045f;
+            const float w = panelWidth(0.380f);
+            constexpr float headerH = 0.056f;
+            constexpr float rowH    = 0.034f;
+            constexpr float footerH = 0.030f;
+            const int   visible = std::min(total, kMaxVisibleRows);
+            const float listH   = static_cast<float>(visible) * rowH + 0.010f;
+            const float h       = headerH + listH + footerH + (stepCount == 0 ? rowH : 0.0f);
+
+            const std::string title = isDraft
+                                          ? (ru ? "Конструктор очереди" : "Sequence Queue Builder")
+                                          : ((ru ? "Шаги: " : "Steps: ") + truncateUtf8(e.name, 22));
+            const std::string sub   = std::to_string(e.steps) + (ru ? " шаг. · " : " steps · ") +
+                                      (e.actorCount > 0 ? (std::to_string(e.actorCount) + "P · ") : "") +
+                                      formatMinSec(e.totalSec) +
+                                      (e.eventCount > 0 ? (" · " + std::to_string(e.eventCount) + (ru ? " соб." : " ev")) : "") +
+                                      (editable ? "" : (ru ? " (только чтение)" : " (read-only)"));
+            drawFrameBox(x, y, w, h, col::kPanelBg, col::kBorder);
+            drawPanelHeader(x, y, w, headerH, title.c_str(), sub.c_str(),
+                            isDraft ? col::kAccentTeal : col::kAccentGreen);
+
+            const float listY = y + headerH + 0.005f;
+            for (int i = 0; i < visible; ++i) {
+                const int idx = scroll + i;
+                if (idx >= total) break;
+                const float ry  = listY + static_cast<float>(i) * rowH;
+                const bool  sel = (idx == cursor);
+                if (idx == kSeqEditFirstRow) drawRect(x + 0.010f, ry - 0.001f, w - 0.020f, 0.0014f, col::kSeparator);
+                if (sel) {
+                    drawRect(x + 0.004f, ry, w - 0.012f, rowH - 0.002f, 0x22C55E30u);
+                    drawRect(x + 0.004f, ry, 0.0025f, rowH - 0.002f, col::kAccentGreen);
+                }
+                std::string lbl, val;
+                uint32_t vc = col::kTextSecondary;
+                bool     on = true;
+                if (isDraft) {
+                    switch (idx) {
+                        case 0:
+                            lbl = ru ? "+ Добавить анимации из каталога" : "+ Add animations from Catalog";
+                            val = "[Enter] ▸";
+                            vc  = col::kAccentGreen;
+                            break;
+                        case 1:
+                            on  = e.playable > 0;
+                            lbl = ru ? "Сохранить и запустить" : "Save & Play";
+                            val = on ? "[Enter]" : "—";
+                            vc  = col::kAccentTeal;
+                            break;
+                        case 2:
+                            on  = stepCount > 0;
+                            lbl = ru ? "Сохранить в My Sequences (Del: очистить)" : "Save to My Sequences (Del: clear)";
+                            val = on ? "[Enter]" : "—";
+                            vc  = col::kAccentBlue;
+                            break;
+                        case 3:
+                            lbl = ru ? "Повторять очередь" : "Loop queue";
+                            val = e.loop ? i18n::tr(i18n::Str::On) : i18n::tr(i18n::Str::Off);
+                            vc  = e.loop ? col::kAccentGreen : col::kTextDim;
+                            break;
+                        default: {
+                            const int sIdx = idx - kSeqEditFirstRow;
+                            const SequenceStepView& sv = e.stepViews[static_cast<size_t>(sIdx)];
+                            on = sv.playable;
+                            lbl = std::to_string(sIdx + 1) + ". " + truncateUtf8(sv.sceneName, 22);
+                            if (sv.speed >= 0) lbl += " [v" + std::to_string(sv.speed + 1) + "]";
+                            char durBuf[32];
+                            if (sv.durationSec <= 0.05f) {
+                                std::snprintf(durBuf, sizeof(durBuf), "%s", ru ? "1 цикл" : "1 pass");
+                            } else {
+                                std::snprintf(durBuf, sizeof(durBuf), "%.1fs", sv.durationSec);
+                            }
+                            val = "◄ " + std::string(durBuf) + " ►";
+                            if (sv.untilClimax) val += (ru ? " [до пика]" : " [climax]");
+                            vc = !on ? col::kTextDim : (sv.untilClimax ? col::kAccentPink : col::kAccentTeal);
+                            break;
+                        }
+                    }
+                } else {
+                    switch (idx) {
+                        case 0:
+                            on  = e.playable > 0;
+                            lbl = ru ? "Запустить последовательность" : "Play sequence";
+                            val = on ? "[Enter]" : "—";
+                            vc  = col::kAccentGreen;
+                            break;
+                        case 1:
+                            on  = editable;
+                            lbl = ru ? "+ Добавить анимации из каталога" : "+ Add animations from Catalog";
+                            val = on ? "[Enter] ▸" : "—";
+                            vc  = col::kAccentTeal;
+                            break;
+                        case 2:
+                            on  = editable;
+                            lbl = ru ? "Повторять (сохранить в файл)" : "Loop (saved to file)";
+                            val = e.loop ? i18n::tr(i18n::Str::On) : i18n::tr(i18n::Str::Off);
+                            vc  = e.loop ? col::kAccentGreen : col::kTextDim;
+                            break;
+                        case 3:
+                            on  = editable;
+                            lbl = ru ? "Длительность всех шагов" : "Scale all step durations";
+                            val = on ? "◄ -10% | +10% ►" : "—";
+                            vc  = col::kAccentBlue;
+                            break;
+                        default: {
+                            const int sIdx = idx - kSeqEditFirstRow;
+                            const SequenceStepView& sv = e.stepViews[static_cast<size_t>(sIdx)];
+                            on = sv.playable;
+                            lbl = std::to_string(sIdx + 1) + ". " + truncateUtf8(sv.sceneName, 22);
+                            if (sv.speed >= 0) lbl += " [v" + std::to_string(sv.speed + 1) + "]";
+                            char durBuf[32];
+                            if (sv.durationSec <= 0.05f) {
+                                std::snprintf(durBuf, sizeof(durBuf), "%s", ru ? "1 цикл" : "1 pass");
+                            } else {
+                                std::snprintf(durBuf, sizeof(durBuf), "%.1fs", sv.durationSec);
+                            }
+                            val = (editable ? "◄ " : "") + std::string(durBuf) + (editable ? " ►" : "");
+                            if (sv.untilClimax) val += (ru ? " [до пика]" : " [climax]");
+                            else if (sv.hasClimaxEv) val += " ★";
+                            if (sv.eventCount > 0) val += " +" + std::to_string(sv.eventCount);
+                            vc = !on ? col::kTextDim : (sv.untilClimax || sv.hasClimaxEv ? col::kAccentPink : col::kAccentTeal);
+                            break;
+                        }
+                    }
+                }
+                drawText(lbl.c_str(), x + 0.012f, ry + 0.009f, 0.0126f,
+                         !on ? col::kTextDim : (sel ? col::kTextPrimary : col::kTextSecondary), 0);
+                drawText(val.c_str(), x + w - 0.012f, ry + 0.0095f, 0.0110f, on ? vc : col::kTextDim, 2);
+            }
+            if (stepCount == 0) {
+                drawText(ru ? "Очередь пуста — нажмите «+ Добавить анимации из каталога»."
+                            : "Queue is empty — select '+ Add animations from Catalog'.",
+                         x + 0.012f, listY + static_cast<float>(visible) * rowH + 0.009f, 0.0114f, col::kTextDim, 0);
+            }
+            drawScrollbar(x + w - 0.006f, listY, listH - 0.010f, scroll, visible, total);
+
+            const float fy = y + h - footerH;
+            drawRect(x, fy, w, footerH, col::kFooterBg);
+            drawText(ru ? "◄/► Длит.(0=1 цикл)  Q/E Порядок  Enter Пик  Del Удал.  Bksp Назад"
+                        : "◄/► Dur.(0=1 pass)  Q/E Reorder  Enter Climax  Del Remove  Bksp Back",
+                     x + 0.010f, fy + 0.007f, 0.0100f, col::kTextDim, 0);
+            return;
+        }
+
+        const int  total     = kSeqFirstRow + listCount;
+        const bool playing   = st.seqPlayingIdx >= 0;
+        clampScroll(cursor, scroll, total);
+
+        const float x = panelWidth(0.018f);
+        constexpr float y       = 0.045f;
+        const float w = panelWidth(0.365f);
+        constexpr float headerH = 0.056f;
+        constexpr float rowH    = 0.034f;
+        constexpr float footerH = 0.030f;
+        const int   visible = std::min(total, kMaxVisibleRows);
+        const float listH   = static_cast<float>(visible) * rowH + 0.010f;
+        const float h       = headerH + listH + footerH + (listCount == 0 ? rowH : 0.0f);
+
+        std::string sub;
+        if (playing) {
+            const std::string nm = (st.sequences && st.seqPlayingIdx < listCount)
+                                       ? (*st.sequences)[static_cast<size_t>(st.seqPlayingIdx)].name : std::string();
+            sub = std::string(st.seqPaused ? (ru ? "Пауза: " : "Paused: ") : (ru ? "Играет: " : "Playing: ")) +
+                  truncateUtf8(nm, 24) + "  " + std::to_string(st.seqStep) + "/" + std::to_string(st.seqStepCount);
+        } else {
+            sub = ru ? "Запись (с авто-обрезкой), конструктор очереди и плейлисты"
+                     : "Auto-trimmed recording, queue builder & playlists";
+        }
+        drawFrameBox(x, y, w, h, col::kPanelBg, col::kBorder);
+        drawPanelHeader(x, y, w, headerH, sequencesTitle(), sub.c_str(), col::kAccentGreen);
+
+        const float listY = y + headerH + 0.005f;
+        for (int i = 0; i < visible; ++i) {
+            const int idx = scroll + i;
+            if (idx >= total) break;
+            const float ry  = listY + static_cast<float>(i) * rowH;
+            const bool  sel = (idx == cursor);
+            if (idx == kSeqFirstRow) drawRect(x + 0.010f, ry - 0.001f, w - 0.020f, 0.0014f, col::kSeparator);
+            if (sel) {
+                drawRect(x + 0.004f, ry, w - 0.012f, rowH - 0.002f, 0x22C55E30u);
+                drawRect(x + 0.004f, ry, 0.0025f, rowH - 0.002f, col::kAccentGreen);
+            }
+            std::string lbl, val;
+            uint32_t vc = col::kTextSecondary;
+            bool     on = true;
+            switch (idx) {
+                case 0:
+                    on = st.sceneActive || st.seqRecording;
+                    if (st.seqRecording) {
+                        lbl = ru ? "Остановить и сохранить запись" : "Stop and save recording";
+                        if (st.seqRecArmed) {
+                            val = ru ? "● ОЖИДАНИЕ" : "● ARMED";
+                            vc  = col::kAccentAmber;
+                        } else {
+                            val = "● " + formatMinSec(st.seqRecSec) + " (" + std::to_string(st.seqRecSteps) +
+                                  (st.seqRecEvents > 0 ? (" / +" + std::to_string(st.seqRecEvents)) : "") + ")";
+                            vc  = col::kAccentRed;
+                        }
+                    } else {
+                        lbl = ru ? "Записать новую (авто-обрезка)" : "Record a new one (auto-trim)";
+                        val = on ? "●" : (ru ? "нужна сцена" : "start a scene first");
+                        vc  = on ? col::kAccentRed : col::kTextDim;
+                    }
+                    break;
+                case 1:
+                    if (st.seqDraft.steps > 0) {
+                        lbl = ru ? "Конструктор очереди (черновик)" : "Sequence queue builder (draft)";
+                        val = std::to_string(st.seqDraft.steps) + (ru ? " шаг. · " : " st. · ") +
+                              formatMinSec(st.seqDraft.totalSec) + " ▸";
+                        vc  = col::kAccentTeal;
+                    } else {
+                        lbl = ru ? "Собрать очередь из каталога" : "Build queue from Catalog";
+                        val = ru ? "[+ Выбор] ▸" : "[+ Pick] ▸";
+                        vc  = col::kAccentGreen;
+                    }
+                    break;
+                case 2:
+                    on  = playing;
+                    lbl = st.seqPaused ? (ru ? "Продолжить" : "Resume") : (ru ? "Пауза" : "Pause");
+                    val = on ? "[Enter]" : "—";
+                    vc  = col::kAccentAmber;
+                    break;
+                case 3:
+                    on  = playing;
+                    lbl = ru ? "Предыдущий / следующий шаг" : "Previous / next step";
+                    val = on ? "◄ " + std::to_string(st.seqStep) + "/" + std::to_string(st.seqStepCount) + " ►" : "—";
+                    vc  = col::kAccentBlue;
+                    break;
+                case 4: {
+                    char scBuf[24];
+                    std::snprintf(scBuf, sizeof(scBuf), "◄ %.2fx ►", st.seqDurationScale);
+                    lbl = ru ? "Множитель длительности" : "Duration scale";
+                    val = scBuf;
+                    vc  = (std::fabs(st.seqDurationScale - 1.0f) < 0.01f) ? col::kAccentTeal : col::kAccentAmber;
+                    break;
+                }
+                case 5:
+                    on  = playing;
+                    lbl = ru ? "Повторять" : "Repeat";
+                    val = on ? (st.seqLoop ? i18n::tr(i18n::Str::On) : i18n::tr(i18n::Str::Off)) : "—";
+                    vc  = st.seqLoop ? col::kAccentGreen : col::kTextDim;
+                    break;
+                case 6:
+                    on  = playing;
+                    lbl = ru ? "Остановить (сцена продолжится)" : "Stop (scene carries on)";
+                    val = on ? "[Enter]" : "—";
+                    vc  = col::kAccentAmber;
+                    break;
+                case 7:
+                    lbl = ru ? "Перечитать файлы" : "Reload files";
+                    val = "[Enter]";
+                    vc  = col::kAccentTeal;
+                    break;
+                default: {
+                    const int sIdx = idx - kSeqFirstRow;
+                    const SequenceEntryView& e = (*st.sequences)[static_cast<size_t>(sIdx)];
+                    on  = e.playable > 0;
+                    const bool confirmDel = (delConfirmIdx == sIdx && nowMs >= delConfirmMs && (nowMs - delConfirmMs) < 4000ULL);
+                    lbl = std::string(sIdx == st.seqPlayingIdx ? "▶ " : "") + truncateUtf8(e.name, 25);
+                    if (confirmDel) {
+                        val = ru ? "Del ещё раз — удалить!" : "Press Del again to delete!";
+                        vc  = col::kAccentRed;
+                    } else if (!on) {
+                        val = ru ? "сцены не найдены" : "scenes missing";
+                        vc  = col::kTextDim;
+                    } else {
+                        val = std::to_string(e.actorCount) + "P  " +
+                              (e.playable < e.steps ? std::to_string(e.playable) + "/" : std::string()) +
+                              std::to_string(e.steps) + (ru ? " шаг.  " : " st.  ") + formatMinSec(e.totalSec);
+                        if (e.eventCount > 0) val += " ★" + std::to_string(e.eventCount);
+                        if (!e.furniture.empty()) val = truncateUtf8(e.furniture, 9) + "  " + val;
+                        vc = (e.playable < e.steps) ? col::kAccentAmber : col::kAccentGreen;
+                    }
+                    break;
+                }
+            }
+            drawText(lbl.c_str(), x + 0.012f, ry + 0.009f, 0.0132f,
+                     !on ? col::kTextDim : (sel ? col::kTextPrimary : col::kTextSecondary), 0);
+            drawText(val.c_str(), x + w - 0.012f, ry + 0.0095f, 0.0114f, on ? vc : col::kTextDim, 2);
+        }
+        if (listCount == 0) {
+            drawText(ru ? "Пока пусто. Запишите первую в сцене." : "Nothing here yet. Record your first one in a scene.",
+                     x + 0.012f, listY + static_cast<float>(visible) * rowH + 0.009f, 0.0120f, col::kTextDim, 0);
+        }
+        drawScrollbar(x + w - 0.006f, listY, listH - 0.010f, scroll, visible, total);
+
+        const float fy = y + h - footerH;
+        drawRect(x, fy, w, footerH, col::kFooterBg);
+        drawText(ru ? "Enter Пуск   → Шаги/Длит.   Del Удалить   Shift+↓ Список"
+                    : "Enter Play   → Steps/Dur.   Del Delete   Shift+↓ List",
+                 x + 0.010f, fy + 0.007f, 0.0108f, col::kTextDim, 0);
+    }
+
+    void drawWardrobeMenu(const UiViewState& st, int cursor, int scroll, int tab, int actorIdx) {
+        const bool ru = (i18n::getLang() == i18n::Lang::RU);
+        const int actorCount = static_cast<int>(st.actors.size());
+        const int safeActor  = (actorCount > 0) ? std::clamp(actorIdx, 0, actorCount - 1) : 0;
+        const int presetCount = static_cast<int>(st.undressPresets.size());
+        const int totalRows   = (tab == 0) ? (1 + vsu::kClothSlotCount) : (2 + presetCount);
+
+        constexpr float x       = 0.022f;
+        constexpr float y       = 0.145f;
+        constexpr float w       = 0.315f;
+        constexpr float headerH = 0.042f;
+        constexpr float tabsH   = 0.030f;
+        constexpr float rowH    = 0.032f;
+        constexpr float footerH = 0.028f;
+
+        const int visible = std::min(totalRows, kMaxVisibleRows);
+        const float listH = static_cast<float>(visible) * rowH + 0.010f;
+        const float h     = headerH + tabsH + listH + footerH;
+
+        drawFrameBox(x, y, w, h, col::kPanelBg, col::kBorder);
+        drawPanelHeader(x, y, w, headerH,
+                        ru ? "Одежда (по 1) и Пресеты" : "Clothing (Per-Slot) & Presets",
+                        tab == 0 ? (ru ? "Поштучное снятие по типам" : "Per-Slot Toggle")
+                                 : (ru ? "Сохраняемые пресеты" : "Saveable Presets"),
+                        col::kAccentPink);
+
+        const float ty = y + headerH;
+        const float tw = w * 0.5f;
+        for (int t = 0; t < 2; ++t) {
+            const bool active = (t == tab);
+            const float tx = x + tw * static_cast<float>(t);
+            drawRect(tx + 0.002f, ty + 0.003f, tw - 0.004f, tabsH - 0.006f,
+                     active ? col::kTabActiveBg : col::kTabInactiveBg);
+            if (active) {
+                drawRect(tx + 0.002f, ty + tabsH - 0.0055f, tw - 0.004f, 0.0025f, col::kAccentPink);
+            }
+            const char* tLbl = (t == 0) ? (ru ? "Слоты (по 1)" : "Slots (1 by 1)")
+                                        : (ru ? "Пресеты снятия" : "Undress Presets");
+            drawText(tLbl, tx + tw * 0.5f, ty + 0.006f, 0.0118f,
+                     active ? col::kTextPrimary : col::kTextSecondary, 1);
+        }
+
+        const float listY = ty + tabsH + 0.005f;
+        const uint16_t wornMask     = (actorCount > 0) ? st.actors[static_cast<size_t>(safeActor)].wornSlotMask : 0;
+        const uint16_t strippedMask = (actorCount > 0) ? st.actors[static_cast<size_t>(safeActor)].strippedSlotMask : 0;
+
+        for (int i = 0; i < visible; ++i) {
+            const int idx = scroll + i;
+            if (idx >= totalRows) break;
+            const float ry  = listY + static_cast<float>(i) * rowH;
+            const bool  sel = (idx == cursor);
+            if (sel) {
+                drawRect(x + 0.004f, ry, w - 0.012f, rowH - 0.002f, col::kAccentPinkSoft);
+                drawRect(x + 0.004f, ry, 0.0025f, rowH - 0.002f, col::kAccentPink);
+            }
+
+            std::string lbl;
+            std::string val;
+            uint32_t vc = col::kTextSecondary;
+
+            if (idx == 0) {
+                lbl = ru ? "Актёр" : "Actor";
+                if (actorCount > 0) {
+                    const ActorHudView& a = st.actors[static_cast<size_t>(safeActor)];
+                    val = "◄ " + a.label + " ►";
+                    vc  = a.isFemale ? col::kAccentPink : col::kAccentBlue;
+                } else {
+                    val = "—";
+                }
+            } else if (tab == 0) {
+                const auto sl = static_cast<vsu::ClothSlot>(idx - 1);
+                const uint16_t bit = vsu::slotBit(sl);
+                lbl = clothSlotLabel(sl);
+                if (wornMask & bit) {
+                    val = ru ? "[Надето] → Снять" : "[Worn] → Strip";
+                    vc  = col::kAccentGreen;
+                } else if (strippedMask & bit) {
+                    val = ru ? "[Снято] → Надеть" : "[Stripped] → Wear";
+                    vc  = col::kAccentPink;
+                } else {
+                    val = ru ? "Нет на персонаже" : "Not worn";
+                    vc  = col::kTextDim;
+                }
+            } else {
+                if (idx == 1) {
+                    lbl = ru ? "+ Сохранить текущее как пресет" : "+ Save Current as Preset";
+                    val = "[Enter]";
+                    vc  = col::kAccentTeal;
+                } else {
+                    const auto& pr = st.undressPresets[static_cast<size_t>(idx - 2)];
+                    lbl = pr.name;
+                    int cnt = 0;
+                    for (int b = 0; b < vsu::kClothSlotCount; ++b) {
+                        if (pr.stripMask & (1u << b)) ++cnt;
+                    }
+                    char buf[48];
+                    std::snprintf(buf, sizeof(buf), pr.builtin ? (ru ? "[%d сл.] Enter" : "[%d sl.] Enter")
+                                                               : (ru ? "[%d сл.] Enter / Del" : "[%d sl.] Enter / Del"), cnt);
+                    val = buf;
+                    vc  = pr.builtin ? col::kAccentAmber : col::kAccentPink;
+                }
+            }
+
+            drawText(lbl.c_str(), x + 0.012f, ry + 0.008f, 0.0128f,
+                     sel ? col::kTextPrimary : col::kTextSecondary, 0);
+            drawText(val.c_str(), x + w - 0.012f, ry + 0.0085f, 0.0114f, vc, 2);
+        }
+
+        drawScrollbar(x + w - 0.006f, listY, listH - 0.010f, scroll, visible, totalRows);
+
+        const float fy = y + h - footerH;
+        drawRect(x, fy, w, footerH, col::kFooterBg);
+        drawText(ru ? "Q/E Вкладка   Enter Снять/Надеть/Применить   Del Удалить   Backspace Назад"
+                    : "Q/E Tab   Enter Toggle/Apply   Del Delete   Backspace Back",
+                 x + 0.010f, fy + 0.007f, 0.0104f, col::kTextDim, 0);
+    }
+
+    void drawFluidsMenu(const UiViewState& st, int cursor, int scroll, int actorIdx, int amount) {
+        const bool ru = (i18n::getLang() == i18n::Lang::RU);
+        const int actorCount = static_cast<int>(st.actors.size());
+        const int safeActor  = (actorCount > 0) ? std::clamp(actorIdx, 0, actorCount - 1) : 0;
+        clampScroll(cursor, scroll, kFluidRowCount);
+
+        const float x           = panelWidth(0.018f);
+        constexpr float y       = 0.045f;
+        const float w           = panelWidth(0.340f);
+        constexpr float headerH = 0.056f;
+        constexpr float rowH    = 0.034f;
+        constexpr float footerH = 0.030f;
+
+        const int   visible = std::min(kFluidRowCount, kMaxVisibleRows);
+        const float listH   = static_cast<float>(visible) * rowH + 0.010f;
+        const float h       = headerH + listH + footerH;
+
+        drawFrameBox(x, y, w, h, col::kPanelBg, col::kBorder);
+        drawPanelHeader(x, y, w, headerH,
+                        ru ? "OCum: нанести вручную" : "OCum: Apply Manually",
+                        ru ? "Выберите область тела" : "Pick a body area",
+                        col::kAccentPink);
+
+        const float listY = y + headerH + 0.005f;
+        for (int i = 0; i < visible; ++i) {
+            const int idx = scroll + i;
+            if (idx >= kFluidRowCount) break;
+            const float ry  = listY + static_cast<float>(i) * rowH;
+            const bool  sel = (idx == cursor);
+            if (idx == kFluidFirstAreaRow) {
+                drawRect(x + 0.010f, ry - 0.001f, w - 0.020f, 0.0014f, col::kSeparator);
+            }
+            if (sel) {
+                drawRect(x + 0.004f, ry, w - 0.012f, rowH - 0.002f, col::kAccentPinkSoft);
+                drawRect(x + 0.004f, ry, 0.0025f, rowH - 0.002f, col::kAccentPink);
+            }
+
+            std::string lbl;
+            std::string val;
+            uint32_t vc = col::kTextSecondary;
+            if (idx == 0) {
+                lbl = ru ? "Актёр" : "Actor";
+                if (actorCount > 0) {
+                    const ActorHudView& a = st.actors[static_cast<size_t>(safeActor)];
+                    val = "◄ " + a.label + " ►";
+                    vc  = a.isFemale ? col::kAccentPink : col::kAccentBlue;
+                } else {
+                    val = "—";
+                    vc  = col::kTextDim;
+                }
+            } else if (idx == 1) {
+                static const char* const kEn[3] = {"◄ Light ►", "◄ Medium ►", "◄ Heavy ►"};
+                static const char* const kRu[3] = {"◄ Мало ►", "◄ Средне ►", "◄ Много ►"};
+                lbl = ru ? "Количество" : "Amount";
+                val = (ru ? kRu : kEn)[std::clamp(amount, 0, 2)];
+                vc  = col::kAccentBlue;
+            } else if (idx == 2) {
+                lbl = ru ? "Очистить этого актёра" : "Clear this actor";
+                val = "[Enter]";
+                vc  = col::kAccentTeal;
+            } else if (idx == 3) {
+                lbl = ru ? "Очистить всех и пол" : "Clear everyone and floor";
+                val = "[Enter]";
+                vc  = col::kAccentTeal;
+            } else {
+                const FluidAreaDef& a = kFluidAreas[idx - kFluidFirstAreaRow];
+                lbl = ru ? a.ru : a.en;
+                val = sel ? (ru ? "Enter + / Del −" : "Enter add / Del clear") : "";
+                vc  = col::kAccentPink;
+            }
+            drawText(lbl.c_str(), x + 0.012f, ry + 0.009f, 0.0132f,
+                     sel ? col::kTextPrimary : col::kTextSecondary, 0);
+            if (!val.empty()) drawText(val.c_str(), x + w - 0.012f, ry + 0.0095f, 0.0116f, vc, 2);
+        }
+        drawScrollbar(x + w - 0.006f, listY, listH - 0.010f, scroll, visible, kFluidRowCount);
+
+        const float fy = y + h - footerH;
+        drawRect(x, fy, w, footerH, col::kFooterBg);
+        drawText(ru ? "Enter/→ Нанести   Del/← Убрать   Shift+↓ К зонам"
+                    : "Enter/→ Add   Del/← Clear   Shift+↓ Jump to areas",
+                 x + 0.010f, fy + 0.007f, 0.0110f, col::kTextDim, 0);
+    }
+
     static void drawStatusBanner(const std::string& msg) {
-        const float w = panelWidth(0.32f);
+        size_t cpCount = 0;
+        for (unsigned char ch : msg) {
+            if ((ch & 0xC0u) != 0x80u) ++cpCount;
+        }
+        const float minW = panelWidth(0.32f);
+        const float fitW = static_cast<float>(cpCount) * 0.0056f + 0.032f;
+        const float w = std::clamp(std::max(minW, fitW), minW, 0.78f);
         constexpr float h = 0.032f;
         const float x = 0.5f - w * 0.5f;
         constexpr float y = 0.025f;
@@ -6124,8 +7595,8 @@ private:
     UiPanel               panel_          = UiPanel::NONE;
     int                   cursor_         = 0;
     int                   scroll_         = 0;
-    int                   alignActorIdx_  = 0;
-    int                   alignStepIdx_   = 1;  // Default 0.01m / 5°
+    int                   alignActorIdx_  = 0;  // 0 = All Actors (Whole Scene), 1..N = Actor 0..N-1
+    int                   alignStepIdx_   = 2;  // Default 0.05m / 15°
     SceneCategory         searchCategory_ = SceneCategory::ALL;
     int                   searchPackIdx_  = 0;  // 0 = "Все"
     SceneStage            searchStage_    = SceneStage::ALL;  // R: stage filter
@@ -6137,8 +7608,6 @@ private:
     int                   searchCursor_   = 0;
     int                   searchScroll_   = 0;
     SettingsTab           settingsTab_           = SettingsTab::GENERAL;
-    int                   livingWorldTab_        = 0;
-    int                   serviceLocPref_        = 0;
     int                   rebindCapture_         = -1; // >=0: capturing a new key for keybindRows()[idx]
     int                   appTargetIdx_          = 0;
     int                   selectedPresetIdx_     = 0;
@@ -6154,6 +7623,16 @@ private:
     int                   photoStudioTab_              = 0;  // 0=PhotoMode/DoF/Facial, 1=Studio Lighting
     int                   photoActorIdx_               = 0;
     int                   photoLightSlot_              = 0;
+    int                   fluidActorIdx_               = 0;
+    int                   fluidAmount_                 = 1;  // 0=Light, 1=Medium, 2=Heavy
+    int                   seqEditIdx_                  = kSeqEditNone; // kSeqEditDraft or >=0: step/queue editor
+    int                   searchQueueTarget_           = kSeqEditNone; // != kSeqEditNone: Catalog Queue Picker Mode
+    int                   seqSavedCursor_              = 0;
+    int                   seqSavedScroll_              = 0;
+    int                   seqDelConfirmIdx_            = -1;
+    ULONGLONG             seqDelConfirmMs_             = 0;
+    int                   wardrobeTab_                 = 0;  // 0=Per-Slot (1 by 1), 1=Presets
+    int                   wardrobeActorIdx_            = 0;
     bool                  allUiHidden_                 = false;
     std::atomic<bool>     allUiHiddenAtomic_{false};
     bool                  preferBackNavOnNextScene_    = false;

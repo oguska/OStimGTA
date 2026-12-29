@@ -167,15 +167,28 @@ void testOCumContextSpurtsAndLayers() {
     in.hasPartner = false;
     EXPECT_EQ(classifyCumContext(in), CumContext::Ground);
 
-    // Internal Vaginal
+    // Internal Vaginal (genuine penetration)
     in.hasPartner          = true;
     in.penisTargetMode     = 4;
-    in.distToPartnerPelvis = 0.22f;
+    in.hasPenisTip         = true;
+    in.isPenetrating       = true;
+    in.depth01             = 0.55f;
+    in.distToPartnerPelvis = 0.14f;
     EXPECT_EQ(classifyCumContext(in), CumContext::InternalVaginal);
     EXPECT_TRUE(isInternalCumContext(CumContext::InternalVaginal));
 
-    // Internal Anal
-    in.penisTargetMode = 5;
+    // Pulled-back / non-penetrating vaginal scene MUST NOT silently trigger internal creampie!
+    in.isPenetrating       = false;
+    in.depth01             = 0.0f;
+    in.distToPartnerPelvis = 0.42f;
+    in.distToPartnerTorso  = 0.50f;
+    EXPECT_TRUE(!isInternalCumContext(classifyCumContext(in)));
+
+    // Internal Anal (genuine penetration)
+    in.penisTargetMode     = 5;
+    in.isPenetrating       = true;
+    in.depth01             = 0.40f;
+    in.distToPartnerPelvis = 0.15f;
     EXPECT_EQ(classifyCumContext(in), CumContext::InternalAnal);
     EXPECT_TRUE(isInternalCumContext(CumContext::InternalAnal));
 
@@ -218,6 +231,24 @@ void testOCumContextSpurtsAndLayers() {
     EXPECT_TRUE(ptfxCount >= 4 && ptfxCount <= 7);
     EXPECT_EQ(decalCount, 1);
     EXPECT_EQ(inflCount, 0);
+
+    // Explicit spurt count override (12 shots) must fire all 12 shots even with short climaxDurationSec
+    sp.start(CumContext::ChestBelly, 1, 3.0f, 1.0f, /*spurtCountOverride=*/12);
+    int overrideSpurts = 0;
+    for (int step = 0; step < 500; ++step) {
+        const auto o = sp.step(0.02f, 0.0f, false, 0.0f, 1.0f);
+        if (o.firePtfx) ++overrideSpurts;
+    }
+    EXPECT_EQ(overrideSpurts, 12);
+
+    // Explicit spurt count override = 1 fires exactly 1 shot
+    sp.start(CumContext::Facial, 1, 5.0f, 1.0f, /*spurtCountOverride=*/1);
+    int singleSpurt = 0;
+    for (int step = 0; step < 260; ++step) {
+        const auto o = sp.step(0.02f, 0.0f, false, 0.0f, 1.0f);
+        if (o.firePtfx) ++singleSpurt;
+    }
+    EXPECT_EQ(singleSpurt, 1);
 
     // Spurt pulse sync — deeply internal vaginal suppresses early PTFX, triggers inflation once, commits decal once
     sp.start(CumContext::InternalVaginal, 1, 5.0f, 1.0f);
@@ -335,10 +366,10 @@ void testOInflation() {
     for (int i = 0; i < 60; ++i) stepInflation(st, 0.1f);
     EXPECT_NEAR(st.currentAmount, 0.86f, 0.02);
 
-    // Morph deltas stay within natural bounds (ch 10 belly_round > ch 8 belly_fat)
+    // Morph deltas stay within natural bounds (ch 10 belly_round > ch 8 belly_fat; 2x subtle default)
     const BellyMorphDeltas d = computeInflationMorphs(st.currentAmount);
-    EXPECT_TRUE(d.bellyRoundDelta > 0.70f && d.bellyRoundDelta <= 1.65f);
-    EXPECT_TRUE(d.bellyFatDelta > 0.20f && d.bellyFatDelta <= 0.65f);
+    EXPECT_TRUE(d.bellyRoundDelta > 0.35f && d.bellyRoundDelta <= 0.85f);
+    EXPECT_TRUE(d.bellyFatDelta > 0.10f && d.bellyFatDelta <= 0.35f);
     EXPECT_TRUE(d.bellyRoundDelta > d.bellyFatDelta);
 
     // Spamming 10 climaxes never exceeds cap (1.35 * str)
@@ -352,6 +383,91 @@ void testOInflation() {
     EXPECT_EQ(st.stackCount, 0);
 }
 
+void testFluidSimClock() {
+    using namespace ostim::phys;
+
+    FluidSimClock clk{};
+
+    // 1. Active 60 FPS render stepping + 12 Hz scriptMain heartbeats -> ZERO double-stepping, ZERO script fallback!
+    double t = 100.0;
+    clk.heartbeat(t);
+    EXPECT_NEAR(clk.consumeScriptFallbackDt(t, 0.07f, false), 0.0f, 1e-6);  // initial grace window for D3D12
+
+    // First render frame initializes lastStepQpc without jumping
+    EXPECT_NEAR(clk.consumeRenderDt(t + 0.008, false), 0.0f, 1e-6);
+
+    double totalRenderDt = 0.0;
+    int renderSteps = 0;
+    int scriptFallbackSteps = 0;
+    for (int f = 1; f <= 60; ++f) {
+        const double rt = t + 0.008 + f * (1.0 / 60.0);
+        if ((f % 5) == 0) {
+            const float fb = clk.consumeScriptFallbackDt(rt + 0.004, 0.083f, false);
+            if (fb > 0.0f) ++scriptFallbackSteps;
+        }
+        const float rdt = clk.consumeRenderDt(rt, false);
+        EXPECT_NEAR(rdt, 1.0 / 60.0, 1e-4);
+        totalRenderDt += rdt;
+        ++renderSteps;
+    }
+    EXPECT_EQ(renderSteps, 60);
+    EXPECT_EQ(scriptFallbackSteps, 0);
+    EXPECT_NEAR(totalRenderDt, 1.0, 1e-3);
+
+    // 2. Out-of-order / duplicate render timestamp is rejected safely
+    const double curT = t + 0.008 + 60.0 * (1.0 / 60.0);
+    EXPECT_NEAR(clk.consumeRenderDt(curT, false), 0.0f, 1e-6);
+    EXPECT_NEAR(clk.consumeRenderDt(curT - 0.010, false), 0.0f, 1e-6);
+
+    // 3. PhotoMode freeze halts stepping completely & resumes with ZERO time-jump spike
+    double ft = curT;
+    for (int f = 1; f <= 30; ++f) {
+        ft += 1.0 / 60.0;
+        if ((f % 5) == 0) EXPECT_NEAR(clk.consumeScriptFallbackDt(ft, 0.08f, true), 0.0f, 1e-6);
+        EXPECT_NEAR(clk.consumeRenderDt(ft, true), 0.0f, 1e-6);
+    }
+    ft += 1.0 / 60.0;
+    clk.heartbeat(ft);
+    const float postUnfreezeDt = clk.consumeRenderDt(ft, false);
+    EXPECT_NEAR(postUnfreezeDt, 1.0 / 60.0, 1e-4);
+
+    // 4. ESC Pause menu (scriptMain heartbeat stalls > 0.40s) freezes render stepping cleanly & resumes with zero jump
+    double pt = ft;
+    // Still alive within 0.40s
+    pt += 0.10;
+    EXPECT_NEAR(clk.consumeRenderDt(pt, false), 0.10f, 1e-4);
+    // Heartbeat now > 0.40s stale -> frozen
+    pt += 0.35;
+    EXPECT_NEAR(clk.consumeRenderDt(pt, false), 0.0f, 1e-6);
+    pt += 0.0167;
+    EXPECT_NEAR(clk.consumeRenderDt(pt, false), 0.0f, 1e-6);
+    // Unpaused -> script heartbeat resumes -> next render frame steps smoothly (no accumulated 0.35s jump!)
+    clk.heartbeat(pt);
+    pt += 0.0167;
+    EXPECT_NEAR(clk.consumeRenderDt(pt, false), 0.0167f, 1e-4);
+
+    // 5. Window minimized / headless (render stops > 0.22s) -> scriptMain fallback takes over cleanly
+    double mt = pt;
+    mt += 0.10;
+    EXPECT_NEAR(clk.consumeScriptFallbackDt(mt, 0.10f, false), 0.0f, 1e-6); // still inside 0.22s render grace
+    mt += 0.15; // total 0.25s since last render
+    const float fb1 = clk.consumeScriptFallbackDt(mt, 0.08f, false);
+    EXPECT_TRUE(fb1 > 0.05f && fb1 <= 0.1001f); // clamped <= 0.10s
+    mt += 0.07;
+    EXPECT_NEAR(clk.consumeScriptFallbackDt(mt, 0.07f, false), 0.07f, 1e-4); // steady per-tick fallback
+
+    // Render resumes -> immediately hands control back to render thread
+    EXPECT_NEAR(clk.consumeRenderDt(mt + 0.0167, false), 0.0167f, 1e-4);
+    EXPECT_NEAR(clk.consumeScriptFallbackDt(mt + 0.030, 0.07f, false), 0.0f, 1e-6);
+
+    // 6. Idle reset grants fresh grace window on next fluid activation
+    clk.onIdle();
+    const double nt = mt + 10.0;
+    EXPECT_NEAR(clk.consumeScriptFallbackDt(nt, 0.07f, false), 0.0f, 1e-6);
+    EXPECT_NEAR(clk.consumeRenderDt(nt + 0.010, false), 0.0f, 1e-6);
+    EXPECT_NEAR(clk.consumeRenderDt(nt + 0.0267, false), 0.0167f, 1e-4);
+}
+
 }  // namespace
 
 int main() {
@@ -360,6 +476,7 @@ int main() {
     testOCumContextSpurtsAndLayers();
     testOSweatAndOBlush();
     testOInflation();
+    testFluidSimClock();
 
     std::printf("Block 1 unit tests: %d passed, %d failed\n", g_passed, g_failed);
     return (g_failed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;

@@ -395,6 +395,15 @@ typedef struct _IMAGE_SECTION_HEADER {
 #define VK_OEM_6      0xDD
 #define VK_OEM_7      0xDE
 #define VK_OEM_8      0xDF
+#ifndef VK_SNAPSHOT
+#define VK_SNAPSHOT   0x2C
+#endif
+#ifndef VK_LWIN
+#define VK_LWIN       0x5B
+#endif
+#ifndef VK_RWIN
+#define VK_RWIN       0x5C
+#endif
 
 // ---- XInput / Gamepad button bitmasks ----
 #define XINPUT_GAMEPAD_DPAD_UP        0x0001u

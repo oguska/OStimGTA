@@ -42,6 +42,10 @@ python -m PyInstaller ^
     --specpath "%TOOLS_DIR%\build" ^
     !LOCAL_ARGS! ^
     --hidden-import inspect_hkx ^
+    --hidden-import oanim_writer ^
+    --hidden-import ostim_retarget ^
+    --hidden-import convert_sims4_ww ^
+    --hidden-import convert_vam ^
     --hidden-import convert_ostim ^
     --hidden-import bake_contacts ^
     --hidden-import audit_animations ^

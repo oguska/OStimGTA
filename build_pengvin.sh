@@ -50,4 +50,4 @@ mv -f "${OBJ_DIR}/libostimgta.so" "${OUT_DIR}/libostimgta.so"
 cp -f "${SCRIPT_DIR}/pengvin/mod.toml" "${OUT_DIR}/mod.toml"
 
 echo "[PengVIn] Built ${OUT_DIR}/libostimgta.so"
-echo "[PengVIn] Install: copy dist/pengvin/ostimgta/ into your PengVIn mods/ folder, plus your OStimGTA/ assets folder alongside libostimgta.so."
+echo "[PengVIn] Install: copy dist/pengvin/ostimgta/ into your PengVIn mods/ folder, then generate OStimGTA/ assets alongside libostimgta.so via 'bash install_pengvin.sh' or 'python3 tools/launcher.py' (from the main OStimGTA zip)."

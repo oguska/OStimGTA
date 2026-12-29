@@ -582,9 +582,19 @@ inline std::filesystem::path utf8Path(const std::string& p) {
     return std::filesystem::path(
         std::u8string_view(reinterpret_cast<const char8_t*>(norm.data()), norm.size()));
 #else
-    return std::filesystem::path(
-        std::u8string_view(reinterpret_cast<const char8_t*>(p.data()), p.size()));
+    try {
+        return std::filesystem::path(
+            std::u8string_view(reinterpret_cast<const char8_t*>(p.data()), p.size()));
+    } catch (...) {
+        // Fallback for Windows CP_ACP paths returned by GetModuleFileNameA (non-ASCII folder names)
+        return std::filesystem::path(p);
+    }
 #endif
+}
+
+inline std::string pathToUtf8(const std::filesystem::path& p) {
+    const std::u8string s = p.u8string();
+    return std::string(reinterpret_cast<const char*>(s.data()), s.size());
 }
 
 }  // namespace json_detail

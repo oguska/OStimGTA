@@ -45,6 +45,7 @@ struct SavedCharacter {
     std::vector<SavedCharacterExpr>  exprs;
     FemaleAppearance                 femaleApp{};
     MaleAppearance                   maleApp{};
+    float                            voiceVolumeOverride = -1.0f;  // <0 = Default (global gender volume), 0..1 = manual override
 };
 
 struct SceneCastPreset {
@@ -135,6 +136,7 @@ public:
             else if (key == "FEMALEPUBICSTYLE")  cur.femaleApp.pubicStyle  = parseInt(val, cur.femaleApp.pubicStyle, -1, 3);
             else if (key == "MALEGENITALS")      cur.maleApp.genitals      = parseBool(val, cur.maleApp.genitals);
             else if (key == "MALEPUBICSTYLE")    cur.maleApp.pubicStyle    = parseInt(val, cur.maleApp.pubicStyle, -1, 2);
+            else if (key == "VOICEVOLUMEOVERRIDE") cur.voiceVolumeOverride = parseVoiceVol(val, cur.voiceVolumeOverride);
         }
         flushCur();
         return true;
@@ -205,7 +207,12 @@ public:
             f << "femaleGenitalPack=" << fem.genitalPack    << "\n";
             f << "femalePubicStyle="  << fem.pubicStyle     << "\n";
             f << "maleGenitals="      << bstr(mal.genitals) << "\n";
-            f << "malePubicStyle="    << mal.pubicStyle     << "\n\n";
+            f << "malePubicStyle="    << mal.pubicStyle     << "\n";
+            if (sc.voiceVolumeOverride >= 0.0f) {
+                std::snprintf(hexBuf, sizeof(hexBuf), "%.2f", std::clamp(sc.voiceVolumeOverride, 0.0f, 1.0f));
+                f << "voiceVolumeOverride=" << hexBuf << "\n";
+            }
+            f << "\n";
         }
         return f.good();
     }
@@ -237,8 +244,9 @@ public:
 
     bool toggleGender(size_t idx, bool* outNewIsFemale = nullptr) {
         if (idx >= entries_.size()) return false;
-        entries_[idx].isFemale  = !entries_[idx].isFemale;
-        entries_[idx].keyGender = entries_[idx].isFemale ? 1u : 0u;
+        // NOTE: keyGender is the MetaPed DB table slot (0 = all human catalog pieces,
+        // both male and female; 1 = non-human/other), NOT biological sex — never mutate it here.
+        entries_[idx].isFemale = !entries_[idx].isFemale;
         if (outNewIsFemale) *outNewIsFemale = entries_[idx].isFemale;
         if (!filePath_.empty()) {
             save(filePath_);
@@ -309,6 +317,16 @@ private:
         const long v = std::strtol(t.c_str(), &end, 10);
         if (end == t.c_str()) return fallback;
         return std::clamp(static_cast<int>(v), lo, hi);
+    }
+
+    static float parseVoiceVol(const std::string& val, float fallback) {
+        const std::string t = trim(val);
+        if (t.empty()) return fallback;
+        char* end = nullptr;
+        const float v = std::strtof(t.c_str(), &end);
+        if (end == t.c_str() || !std::isfinite(v)) return fallback;
+        if (v < 0.0f) return -1.0f;
+        return std::clamp(v, 0.0f, 1.0f);
     }
 
     static uint32_t parseHex32(const std::string& val, uint32_t fallback) {
@@ -508,6 +526,7 @@ public:
                 else if (key == "FEMALEPUBICSTYLE")  curActor.femaleApp.pubicStyle  = SavedCharacterStore::parseInt(val, curActor.femaleApp.pubicStyle, -1, 3);
                 else if (key == "MALEGENITALS")      curActor.maleApp.genitals      = SavedCharacterStore::parseBool(val, curActor.maleApp.genitals);
                 else if (key == "MALEPUBICSTYLE")    curActor.maleApp.pubicStyle    = SavedCharacterStore::parseInt(val, curActor.maleApp.pubicStyle, -1, 2);
+                else if (key == "VOICEVOLUMEOVERRIDE") curActor.voiceVolumeOverride = SavedCharacterStore::parseVoiceVol(val, curActor.voiceVolumeOverride);
             }
         }
         flushPreset();
@@ -584,7 +603,12 @@ public:
                 f << "femaleGenitalPack=" << fem.genitalPack    << "\n";
                 f << "femalePubicStyle="  << fem.pubicStyle     << "\n";
                 f << "maleGenitals="      << bstr(mal.genitals) << "\n";
-                f << "malePubicStyle="    << mal.pubicStyle     << "\n\n";
+                f << "malePubicStyle="    << mal.pubicStyle     << "\n";
+                if (sc.voiceVolumeOverride >= 0.0f) {
+                    std::snprintf(hexBuf, sizeof(hexBuf), "%.2f", std::clamp(sc.voiceVolumeOverride, 0.0f, 1.0f));
+                    f << "voiceVolumeOverride=" << hexBuf << "\n";
+                }
+                f << "\n";
             }
         }
         return f.good();

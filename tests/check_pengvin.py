@@ -1,7 +1,7 @@
 import hashlib, json, pathlib, subprocess, tarfile, tomllib
 
 root = pathlib.Path(__file__).resolve().parents[1]
-item, = json.loads((root / 'catalog.json').read_text())['mods']
+item, = json.loads((root / 'dist/pengvin/catalog.json').read_text())['mods']
 release = item['prebuilt']
 archive = root / 'dist/pengvin' / release['asset']
 assert archive.stat().st_size == release['size'] < 256 << 20

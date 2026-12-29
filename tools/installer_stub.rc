@@ -4,8 +4,8 @@
 1 RT_MANIFEST "installer_stub.manifest"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 5,0,0,1
- PRODUCTVERSION 5,0,0,1
+ FILEVERSION 5,5,0,0
+ PRODUCTVERSION 5,5,0,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -18,12 +18,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "OStimGTA Open Source Project"
             VALUE "FileDescription",  "OStimGTA Mod & Animation Pack Installer"
-            VALUE "FileVersion",      "5.0.0.1"
+            VALUE "FileVersion",      "5.5.0"
             VALUE "InternalName",     "OStimGTA_Installer"
             VALUE "LegalCopyright",   "GPL-3.0 (github.com/charleskleinman/OStimGTA)"
             VALUE "OriginalFilename", "OStimGTA_Installer.exe"
             VALUE "ProductName",      "OStimGTA"
-            VALUE "ProductVersion",   "5.0.0.1"
+            VALUE "ProductVersion",   "5.5.0"
         END
     END
     BLOCK "VarFileInfo"

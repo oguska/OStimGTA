@@ -6,6 +6,8 @@
 
 #include "photomode.h"
 #include "scene_lighting.h"
+#include "saved_characters.h"
+#include "ocum_d3d12.h"
 
 #include <cmath>
 #include <cstdio>
@@ -108,10 +110,72 @@ static void testSceneLighting() {
     CHECK(!offRig.faceKey.enabled && !offRig.rimBack.enabled && !offRig.sceneFill.enabled, "Zero master disables rig");
 }
 
+static void testSavedCharToggleGender() {
+    SavedCharacterStore store;
+    SavedCharacter sc{};
+    sc.name      = "Partner";
+    sc.isFemale  = true;
+    sc.modelKey  = 0x8F1DD017599745F8ULL;
+    sc.keyGender = 0u;
+    const int idx = store.add(std::move(sc));
+    CHECK(idx == 0, "SavedCharacter added at idx 0");
+
+    bool newFem = true;
+    CHECK(store.toggleGender(0, &newFem) && !newFem, "toggleGender F->M flips isFemale");
+    CHECK(store.get(0)->keyGender == 0u, "toggleGender F->M preserves keyGender=0");
+    CHECK(store.toggleGender(0, &newFem) && newFem, "toggleGender M->F flips isFemale");
+    CHECK(store.get(0)->keyGender == 0u, "toggleGender M->F preserves keyGender=0 (MetaPed human DB slot)");
+}
+
+static int64_t STDMETHODCALLTYPE stubOrigTarget(void* a, int b, int c, int d, int e, double f) {
+    return static_cast<int64_t>(reinterpret_cast<uintptr_t>(a)) + b * 10 + c * 100 + d * 1000 + e * 10000 + static_cast<int64_t>(f);
+}
+static int64_t STDMETHODCALLTYPE stubHookTarget1(void* a, int b, int c, int d, int e, double f) {
+    return stubOrigTarget(a, b, c, d, e, f) + 1000000;
+}
+static int64_t STDMETHODCALLTYPE stubHookTarget2(void* a, int b, int c, int d, int e, double f) {
+    return stubOrigTarget(a, b, c, d, e, f) + 2000000;
+}
+
+static void testOcD3D12PersistentStub() {
+    using Fn = int64_t(STDMETHODCALLTYPE*)(void*, int, int, int, int, double);
+    void* mem = VirtualAlloc(nullptr, 0x1000u, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    CHECK(mem != nullptr, "VirtualAlloc RWX page for OcD3D12StubPage");
+    if (!mem) return;
+    auto* page = reinterpret_cast<ocum_gfx::OcD3D12StubPage*>(mem);
+    ocum_gfx::initOcD3D12StubEntry(page->entries[ocum_gfx::kStubCmdEnhBarrier]);
+    FlushInstructionCache(GetCurrentProcess(), page, 0x1000u);
+
+    auto& e = page->entries[ocum_gfx::kStubCmdEnhBarrier];
+    e.origFn.store(reinterpret_cast<void*>(&stubOrigTarget), std::memory_order_release);
+    auto fn = reinterpret_cast<Fn>(page->codePtr(ocum_gfx::kStubCmdEnhBarrier));
+    void* tag = reinterpret_cast<void*>(static_cast<uintptr_t>(7));
+
+    // 1. Disarmed (activeHook == nullptr): must fall through directly to origFn with all 6 args intact
+    const int64_t expectedOrig = stubOrigTarget(tag, 1, 2, 3, 4, 5.0);
+    CHECK(fn(tag, 1, 2, 3, 4, 5.0) == expectedOrig, "Disarmed stub forwards 6 args (incl. stack + XMM) to origFn");
+
+    // 2. Armed (activeHook == hook1): must route to hook1
+    e.activeHook.store(reinterpret_cast<void*>(&stubHookTarget1), std::memory_order_release);
+    CHECK(fn(tag, 1, 2, 3, 4, 5.0) == expectedOrig + 1000000, "Armed stub routes 6 args to activeHook #1");
+
+    // 3. Unloaded (activeHook == nullptr again): must fall back to origFn safely
+    e.activeHook.store(nullptr, std::memory_order_release);
+    CHECK(fn(tag, 1, 2, 3, 4, 5.0) == expectedOrig, "Unloaded stub reverts cleanly to origFn");
+
+    // 4. Hot-reloaded (activeHook == hook2): must route to hook2
+    e.activeHook.store(reinterpret_cast<void*>(&stubHookTarget2), std::memory_order_release);
+    CHECK(fn(tag, 1, 2, 3, 4, 5.0) == expectedOrig + 2000000, "Reloaded stub routes 6 args to activeHook #2");
+
+    VirtualFree(mem, 0, MEM_RELEASE);
+}
+
 int main() {
     testPhotoRollAndExpr();
     testPhotoDof();
     testSceneLighting();
+    testSavedCharToggleGender();
+    testOcD3D12PersistentStub();
     std::printf("test_block2: %d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

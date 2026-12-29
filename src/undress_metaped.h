@@ -56,6 +56,25 @@ inline    uint64_t kRvaEngineLock  = 0x0AAD44E0ull;  // Global recursive engine 
 inline    uint64_t kRvaLockAcquire = 0x00004B40ull;  // EngineLockAcquire(void* lock)
 inline    uint64_t kRvaLockRelease = 0x04D9DAB0ull;  // EngineLockRelease(void* lock)
 
+// ---- GTA VI 1.0.2.1 Kind-3 Composed Outfit Request RVAs (verified from 0x03850C10) ----
+// Story/wardrobe/save outfits (e.g. Lucia in Chapter 2) are stored as Kind-3 composed layers.
+// Direct RemoveCategories leaves the Kind-3 piece list intact, so any rebuild re-equips the outfit.
+inline    uint64_t kHasKind3Rva      = 0x00ABF950ull;  // HasKind3Layer(CMetaPed*) -> uint8_t
+inline    uint64_t kPedGenderCompRva = 0x04E59150ull;  // GetPedGenderComp(uint32_t ecs) -> void* (gender byte +0x2A)
+inline    uint64_t kReqAllocRva      = 0x01AD8D40ull;  // ReqAlloc(uint32_t* handleOut, uint8_t* reusedOut, uint8_t genderByte)
+inline    uint64_t kReqInitRva       = 0x01AAB2B0ull;  // ReqInit(uint32_t reqHandle)
+inline    uint64_t kReqAttachRva     = 0x01AD8A60ull;  // ReqAttach(CPed*, uint32_t reqHandle)
+inline    uint64_t kReqRemoveRva     = 0x02777040ull;  // ReqRemove(uint32_t itemHash, uint32_t reqHandle) -> uint8_t
+inline    uint64_t kReqAddRva        = 0x01D8E120ull;  // ReqAdd(const uint32_t pair[2], uint32_t reqHandle, uint32_t, uint32_t) -> uint8_t
+inline    uint64_t kReqSubmitRva     = 0x027993D0ull;  // ReqSubmit(uint32_t reqHandle, uint8_t apply, const Delegate*, const Delegate*) -> uint8_t
+inline    uint64_t kReqReleaseRva    = 0x027724C0ull;  // ReqRelease(uint32_t reqHandle)
+inline    uint64_t kReqOnCompleteRva = 0x02799230ull;  // Engine onComplete delegate invoke ({pedPoolHandle, reqHandle})
+inline    uint64_t kReqOnFailRva     = 0x02799220ull;  // Engine onFail delegate invoke ({reqHandle})
+inline    uint64_t kReqCopy4Rva      = 0x013B41F0ull;  // Engine delegate copy4
+inline    uint64_t kReqCopy8Rva      = 0x0236C450ull;  // Engine delegate copy8
+inline    uint64_t kReqDestroyRva    = 0x00004380ull;  // Engine delegate no-op destroy
+inline    uint64_t kPedPoolPtrRva    = 0x0ABB6918ull;  // Global CPed pool pointer (used by 0x03850C10 / 0x02799230)
+
 // ---- Verified Struct Offsets ----
 constexpr uint32_t kModelInfoOff   = 0x20u;
 constexpr uint32_t kFiledOff       = 0x21Cu;
@@ -99,6 +118,20 @@ inline constexpr uint8_t kExprObjSig[]    = {0x48, 0x83, 0xEC, 0x28, 0xE8, 0x17,
 inline constexpr uint8_t kSetExprSig[]    = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x58};
 inline constexpr uint8_t kLockAcquireSig[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53};
 inline constexpr uint8_t kLockReleaseSig[] = {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A};
+inline constexpr uint8_t kHasKind3Sig[]      = {0x48, 0x83, 0xEC, 0x28, 0xE8, 0x47, 0x80, 0xB0, 0xFF, 0x8B, 0x50, 0x04};
+inline constexpr uint8_t kPedGenderCompSig[] = {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00};
+inline constexpr uint8_t kReqAllocSig[]      = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x48, 0x8D};
+inline constexpr uint8_t kReqInitSig[]       = {0x56, 0x48, 0x83, 0xEC, 0x30, 0x89, 0xCE, 0x48, 0x8D, 0x0D, 0xFA, 0xA7};
+inline constexpr uint8_t kReqAttachSig[]     = {0x41, 0xB0, 0x02, 0xE9, 0xA8, 0x03, 0x00, 0x00};
+inline constexpr uint8_t kReqRemoveSig[]     = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xCE, 0x48, 0x8D, 0x0D};
+inline constexpr uint8_t kReqAddSig[]        = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53};
+inline constexpr uint8_t kReqSubmitSig[]     = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x98, 0x00, 0x00, 0x00};
+inline constexpr uint8_t kReqReleaseSig[]    = {0x56, 0x48, 0x83, 0xEC, 0x30, 0x89, 0xCE, 0x48, 0x8D, 0x0D, 0xEA, 0x35};
+inline constexpr uint8_t kReqOnCompleteSig[] = {0x56, 0x48, 0x83, 0xEC, 0x60, 0x8B, 0x01, 0x48, 0x3D, 0xFF, 0xFF, 0x01};
+inline constexpr uint8_t kReqOnFailSig[]     = {0x8B, 0x09, 0xE9, 0x99, 0x92, 0xFD, 0xFF};
+inline constexpr uint8_t kReqCopy4Sig[]      = {0x48, 0x85, 0xC9, 0x74, 0x04, 0x8B, 0x02, 0x89, 0x01, 0xC3};
+inline constexpr uint8_t kReqCopy8Sig[]      = {0x48, 0x85, 0xC9, 0x74, 0x0A, 0x8B, 0x02, 0x89, 0x01, 0x8B, 0x42, 0x04};
+inline constexpr uint8_t kReqDestroySig[]    = {0xC3};
 
 // ---- Anatomy, Body & Skin Categories ----
 constexpr uint32_t kCatFemaleNipples  = 0x560BFB65u;
@@ -247,6 +280,15 @@ inline constexpr uint32_t kUnderLowerCats[] = {
     0x1FA32872u, 0x12E116B2u, 0xDBF778A1u, // swimsuit
 };
 
+inline constexpr uint32_t kShoesCats[] = {
+    0xD7C6BADDu, 0xC694E875u, 0xF861E7CAu, // shoes
+    0x777EC6EFu, 0x2393DFC8u, 0xABDEF141u, // boots
+};
+
+inline constexpr uint32_t kSocksCats[] = {
+    0x7B420F92u, 0x0F8C1911u, 0x6034E61Eu, // socks
+};
+
 inline constexpr uint32_t kFeetCats[] = {
     0xD7C6BADDu, 0xC694E875u, 0xF861E7CAu, // shoes
     0x777EC6EFu, 0x2393DFC8u, 0xABDEF141u, // boots
@@ -348,21 +390,35 @@ enum DonorSlot {
     DONOR_M2   = 4
 };
 
-using ResolveFn    = uint64_t(__fastcall*)(const void*);
-using MetaFn       = uint64_t(__fastcall*)(uint32_t);
-using RemoveFn     = void(__fastcall*)(uint64_t, const Slice*, void*, uint8_t);
-using RemoveItemFn = void(__fastcall*)(uint32_t, uint32_t, uint32_t);
-using KeyFn        = uint8_t*(__fastcall*)(uint8_t*, uint32_t, uint32_t, uint32_t);
-using ResidentFn   = uint8_t(__fastcall*)(const uint8_t*);
-using RequestFn    = void*(__fastcall*)(uint8_t*, const uint8_t*, uint32_t, const float*, const Delegate*, const Delegate*);
-using ModelFn      = uint64_t(__fastcall*)(uint64_t, uint32_t*, uint8_t);
-using LookFn       = uint8_t*(__fastcall*)(uint8_t*, uint32_t, uint32_t);
-using RecordFn     = uint64_t(__fastcall*)(const uint8_t*);
-using DressFn      = uint8_t(__fastcall*)(uint64_t, const uint8_t*, uint8_t, uint64_t, const Delegate*, const Delegate*);
-using LookupFn     = uint64_t(__fastcall*)(uint32_t, uint32_t);
-using ExprObjFn    = uint64_t(__fastcall*)(uint32_t);
-using SetExprFn    = void(__fastcall*)(uint64_t, uint32_t, float);
-using LockFn       = void(__fastcall*)(void*);
+struct ItemPackPair {
+    uint32_t item = 0;
+    uint32_t pack = 0;
+};
+
+using ResolveFn       = uint64_t(__fastcall*)(const void*);
+using MetaFn          = uint64_t(__fastcall*)(uint32_t);
+using RemoveFn        = void(__fastcall*)(uint64_t, const Slice*, void*, uint8_t);
+using RemoveItemFn    = void(__fastcall*)(uint32_t, uint32_t, uint32_t);
+using KeyFn           = uint8_t*(__fastcall*)(uint8_t*, uint32_t, uint32_t, uint32_t);
+using ResidentFn      = uint8_t(__fastcall*)(const uint8_t*);
+using RequestFn       = void*(__fastcall*)(uint8_t*, const uint8_t*, uint32_t, const float*, const Delegate*, const Delegate*);
+using ModelFn         = uint64_t(__fastcall*)(uint64_t, uint32_t*, uint8_t);
+using LookFn          = uint8_t*(__fastcall*)(uint8_t*, uint32_t, uint32_t);
+using RecordFn        = uint64_t(__fastcall*)(const uint8_t*);
+using DressFn         = uint8_t(__fastcall*)(uint64_t, const uint8_t*, uint8_t, uint64_t, const Delegate*, const Delegate*);
+using LookupFn        = uint64_t(__fastcall*)(uint32_t, uint32_t);
+using ExprObjFn       = uint64_t(__fastcall*)(uint32_t);
+using SetExprFn       = void(__fastcall*)(uint64_t, uint32_t, float);
+using LockFn          = void(__fastcall*)(void*);
+using HasKind3Fn      = uint8_t(__fastcall*)(uint64_t);
+using PedGenderCompFn = uint64_t(__fastcall*)(uint32_t);
+using ReqAllocFn      = void(__fastcall*)(uint32_t*, uint8_t*, uint8_t);
+using ReqInitFn       = void(__fastcall*)(uint32_t);
+using ReqAttachFn     = void(__fastcall*)(uint64_t, uint32_t);
+using ReqRemoveFn     = uint8_t(__fastcall*)(uint32_t, uint32_t);
+using ReqAddFn        = uint8_t(__fastcall*)(const uint32_t*, uint32_t, uint32_t, uint32_t);
+using ReqSubmitFn     = uint8_t(__fastcall*)(uint32_t, uint8_t, const Delegate*, const Delegate*);
+using ReqReleaseFn    = void(__fastcall*)(uint32_t);
 
 struct BodyMorphChannel {
     uint32_t posHash;
@@ -373,6 +429,11 @@ struct BodyMorphChannel {
 // never sent to RAGE CrExpressions, applied directly to SEC_L/R_Full_Breast in skeleton_engine pose_hook).
 inline constexpr uint32_t kBreastLiftVirtHash = 0x4F53424Cu;  // "OSBL"
 inline std::unordered_map<uint64_t, float> g_pedBreastLift;
+struct LowerUndressCacheEntry {
+    bool      lowerUndressed = false;
+    ULONGLONG expireMs       = 0;
+};
+inline std::unordered_map<uint64_t, LowerUndressCacheEntry> g_lowerUndressCache;
 inline std::unordered_map<uint64_t, std::vector<SavedCharacterExpr>> g_heldBodyMorphs;
 // Transient runtime morph offsets (e.g. OInflation belly round/fat) that compose additively
 // over the ped's baseline without modifying saved wardrobes or user-edited morph profiles.
@@ -442,6 +503,7 @@ inline bool         g_canPin           = false;
 inline bool         g_canWholeLook     = false;
 inline bool         g_canLookup        = false;
 inline bool         g_canExpr          = false;
+inline bool         g_canKind3Req      = false;
 inline LockFn       g_fnLockAcquire    = nullptr;
 inline LockFn       g_fnLockRelease    = nullptr;
 inline void*        g_pEngineLock      = nullptr;
@@ -449,8 +511,10 @@ inline bool         g_gatePatched      = false;
 inline bool         g_wePatchedGate    = false;
 inline uint8_t      g_gateOrig[3]      = {0x56, 0x57, 0x53};
 inline RegionsCache g_regions          = {};
-inline ULONGLONG    g_nextPinTick[5]   = {};
-inline ULONGLONG    g_pinExpireTick[5] = {};
+inline ULONGLONG    g_nextPinTick[5]     = {};
+inline ULONGLONG    g_pinExpireTick[5]   = {};
+inline ULONGLONG    g_donorReadyTick[5]  = {};
+inline ULONGLONG    g_donorFailedTick[5] = {};
 
 inline bool inList(const uint32_t* arr, size_t n, uint32_t v) {
     for (size_t i = 0; i < n; ++i) {
@@ -640,8 +704,8 @@ inline bool applyResolvedAddresses(const addr::Resolution& r) {
     kRvaEngineLock  = r.rva[addr::EngineLock];
     kRvaLockAcquire = r.rva[addr::LockAcquire];
     kRvaLockRelease = r.rva[addr::LockRelease];
-    kRemoveRva      = r.forFeature(addr::kRemoval, addr::RemoveCategories);
-    kRemoveItemRva  = r.forFeature(addr::kRemoval, addr::RemoveItem);
+    kRemoveRva      = r.rva[addr::RemoveCategories];
+    kRemoveItemRva  = r.rva[addr::RemoveItem];
     kModelRva       = r.forFeature(addr::kDonorPin, addr::ModelInfo);
     kLookRva        = r.forFeature(addr::kDonorPin, addr::DefaultLook);
     kRecordRva      = r.forFeature(addr::kWholeLook, addr::OutfitRecord);
@@ -666,12 +730,24 @@ inline bool initMetaPed() {
 
     uint32_t pe = 0, stamp = 0, imgSize = 0;
     std::memcpy(&pe, reinterpret_cast<const void*>(g_base + 0x3C), 4);
-    if (pe > 0x400 || !readable(g_base + pe, 0x60)) return false;
+    if (pe > 0x1000 || !readable(g_base + pe, 0x60)) return false;
     std::memcpy(&stamp, reinterpret_cast<const void*>(g_base + pe + 8), 4);
     std::memcpy(&imgSize, reinterpret_cast<const void*>(g_base + pe + 0x50), 4);
-    const bool knownBuild = (stamp == kBuildStamp && imgSize == kImageSize);
-    if (!knownBuild && !applyResolvedAddresses(addr::g_resolution)) return false;
-    if (!nativeExists(nid::WEAR_METAPED_PIECE)) return false;
+    const bool knownBuild  = (stamp == kBuildStamp && imgSize == kImageSize);
+    const bool knownLayout = knownBuild || addr::g_resolution.isKnownLayout();
+    if (!knownBuild && !applyResolvedAddresses(addr::g_resolution)) {
+        char logBuf[192];
+        std::snprintf(logBuf, sizeof(logBuf),
+                      "[OStimGTA] MetaPed: init skipped (applyResolvedAddresses failed; decision=%d undressOk=%d)",
+                      static_cast<int>(addr::g_resolution.decision),
+                      addr::g_resolution.featureOk(addr::kUndress) ? 1 : 0);
+        logLine(logBuf);
+        return false;
+    }
+    if (!nativeExists(nid::WEAR_METAPED_PIECE)) {
+        logLine("[OStimGTA] MetaPed: init skipped (WEAR_METAPED_PIECE native missing)");
+        return false;
+    }
 
     const bool okCore =
         sameOrDetoured(kResolveRva, kResolveSig, sizeof(kResolveSig)) &&
@@ -679,7 +755,14 @@ inline bool initMetaPed() {
         sameOrDetoured(kKeyRva, kKeySig, sizeof(kKeySig)) &&
         sameOrDetoured(kResidentRva, kResidentSig, sizeof(kResidentSig)) &&
         sameOrDetoured(kRequestRva, kRequestSig, sizeof(kRequestSig));
-    if (!okCore) return false;
+    if (!okCore) {
+        char logBuf[192];
+        std::snprintf(logBuf, sizeof(logBuf),
+                      "[OStimGTA] MetaPed: init skipped (core signature mismatch; knownBuild=%d knownLayout=%d)",
+                      knownBuild ? 1 : 0, knownLayout ? 1 : 0);
+        logLine(logBuf);
+        return false;
+    }
 
     g_canRemove     = sameOrDetoured(kRemoveRva, kRemoveSig, sizeof(kRemoveSig), 10);
     g_canRemoveItem = sameOrDetoured(kRemoveItemRva, kRemoveItemSig, sizeof(kRemoveItemSig));
@@ -691,6 +774,22 @@ inline bool initMetaPed() {
     g_canLookup     = sameOrDetoured(kLookupRva, kLookupSig, sizeof(kLookupSig));
     g_canExpr       = sameOrDetoured(kExprObjRva, kExprObjSig, sizeof(kExprObjSig)) &&
                       sameOrDetoured(kSetExprRva, kSetExprSig, sizeof(kSetExprSig));
+    g_canKind3Req   = knownLayout &&
+                      sameOrDetoured(kHasKind3Rva, kHasKind3Sig, sizeof(kHasKind3Sig)) &&
+                      sameOrDetoured(kPedGenderCompRva, kPedGenderCompSig, sizeof(kPedGenderCompSig)) &&
+                      sameOrDetoured(kReqAllocRva, kReqAllocSig, sizeof(kReqAllocSig)) &&
+                      sameOrDetoured(kReqInitRva, kReqInitSig, sizeof(kReqInitSig)) &&
+                      sameOrDetoured(kReqAttachRva, kReqAttachSig, sizeof(kReqAttachSig)) &&
+                      sameOrDetoured(kReqRemoveRva, kReqRemoveSig, sizeof(kReqRemoveSig)) &&
+                      sameOrDetoured(kReqAddRva, kReqAddSig, sizeof(kReqAddSig)) &&
+                      sameOrDetoured(kReqSubmitRva, kReqSubmitSig, sizeof(kReqSubmitSig)) &&
+                      sameOrDetoured(kReqReleaseRva, kReqReleaseSig, sizeof(kReqReleaseSig)) &&
+                      sameOrDetoured(kReqOnCompleteRva, kReqOnCompleteSig, sizeof(kReqOnCompleteSig)) &&
+                      sameOrDetoured(kReqOnFailRva, kReqOnFailSig, sizeof(kReqOnFailSig)) &&
+                      sameOrDetoured(kReqCopy4Rva, kReqCopy4Sig, sizeof(kReqCopy4Sig)) &&
+                      sameOrDetoured(kReqCopy8Rva, kReqCopy8Sig, sizeof(kReqCopy8Sig)) &&
+                      sameOrDetoured(kReqDestroyRva, kReqDestroySig, sizeof(kReqDestroySig)) &&
+                      readable(g_base + kPedPoolPtrRva, 8);
 
     const bool okLock =
         sameOrDetoured(kRvaLockAcquire, kLockAcquireSig, sizeof(kLockAcquireSig)) &&
@@ -709,9 +808,9 @@ inline bool initMetaPed() {
 
     g_initState = 1;
     {
-        char logBuf[224];
+        char logBuf[256];
         std::snprintf(logBuf, sizeof(logBuf),
-                      "[OStimGTA] MetaPed init: remove=%d removeItem=%d takeOff=%d pin=%d look=%d lookup=%d expr=%d lock=%d",
+                      "[OStimGTA] MetaPed init: remove=%d removeItem=%d takeOff=%d pin=%d look=%d lookup=%d expr=%d lock=%d kind3=%d",
                       g_canRemove ? 1 : 0,
                       g_canRemoveItem ? 1 : 0,
                       nativeExists(nid::TAKE_OFF_METAPED_ITEM) ? 1 : 0,
@@ -719,7 +818,8 @@ inline bool initMetaPed() {
                       g_canWholeLook ? 1 : 0,
                       g_canLookup ? 1 : 0,
                       g_canExpr ? 1 : 0,
-                      okLock ? 1 : 0);
+                      okLock ? 1 : 0,
+                      g_canKind3Req ? 1 : 0);
         logLine(logBuf);
     }
     return true;
@@ -1231,6 +1331,114 @@ inline bool guardedReadItemSkinTag(uint32_t item, uint32_t* outParent, uint32_t*
     return guardedReadItemSkinTagSeh(item, outParent, outE56);
 }
 
+// Pure-C SEH wrappers for GTA VI Kind-3 composed outfit batch requests (ZERO C++ destructors inside __try).
+__declspec(noinline) inline int guardedHasKind3Seh(uint64_t meta) {
+    if (!g_canKind3Req || !meta) return 0;
+    __try {
+        return reinterpret_cast<HasKind3Fn>(g_base + kHasKind3Rva)(meta) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+__declspec(noinline) inline int guardedKind3BatchSeh(uint64_t cped, uint32_t ecs,
+                                                     const uint32_t* removeItems, uint32_t removeCount,
+                                                     const ItemPackPair* addPairs, uint32_t addCount) {
+    if (!g_canKind3Req || !cped || !ecs) return 0;
+    if ((!removeItems || removeCount == 0) && (!addPairs || addCount == 0)) return 0;
+    __try {
+        // Compute pedPoolHandle matching 0x03850D86..0x03850DFE
+        const uint64_t poolPtr = *reinterpret_cast<const uint64_t*>(g_base + kPedPoolPtrRva);
+        if (!poolPtr || !readable(poolPtr, 0x30)) return 0;
+        const uint64_t poolBase = *reinterpret_cast<const uint64_t*>(poolPtr + 0x00);
+        const uint32_t stride   = *reinterpret_cast<const uint32_t*>(poolPtr + 0x08);
+        const uint64_t flagsArr = *reinterpret_cast<const uint64_t*>(poolPtr + 0x28);
+        if (!poolBase || !stride || !flagsArr || cped < poolBase) return 0;
+        const uint64_t diff = cped - poolBase;
+        if ((diff % stride) != 0) return 0;
+        const uint32_t idx = static_cast<uint32_t>(diff / stride);
+        if (idx >= 0x1FFFFu || !readable(flagsArr + uint64_t(idx) * 4u, 4)) return 0;
+        const uint32_t gen = *reinterpret_cast<const uint32_t*>(flagsArr + uint64_t(idx) * 4u) & 0xFFFE0000u;
+        const uint32_t pedPoolHandle = gen | (idx & 0x1FFFFu);
+
+        const uint64_t gcomp = reinterpret_cast<PedGenderCompFn>(g_base + kPedGenderCompRva)(ecs);
+        if (!gcomp || !readable(gcomp + 0x2A, 1)) return 0;
+        const uint8_t genderByte = *reinterpret_cast<const uint8_t*>(gcomp + 0x2A);
+
+        uint32_t reqHandle = 0xFFFFFFFFu;
+        uint8_t  reused    = 0;
+        reinterpret_cast<ReqAllocFn>(g_base + kReqAllocRva)(&reqHandle, &reused, genderByte);
+        if (static_cast<uint16_t>(reqHandle) == 0xFFFFu) return 0;
+
+        reinterpret_cast<ReqInitFn>(g_base + kReqInitRva)(reqHandle);
+        reinterpret_cast<ReqAttachFn>(g_base + kReqAttachRva)(cped, reqHandle);
+
+        int ops = 0;
+        if (removeItems && removeCount > 0) {
+            auto fnRem = reinterpret_cast<ReqRemoveFn>(g_base + kReqRemoveRva);
+            for (uint32_t i = 0; i < removeCount; ++i) {
+                if (removeItems[i] && fnRem(removeItems[i], reqHandle)) {
+                    ++ops;
+                }
+            }
+        }
+        if (addPairs && addCount > 0) {
+            auto fnAdd = reinterpret_cast<ReqAddFn>(g_base + kReqAddRva);
+            for (uint32_t i = 0; i < addCount; ++i) {
+                if (addPairs[i].item) {
+                    const uint32_t pair[2] = {addPairs[i].item, addPairs[i].pack ? addPairs[i].pack : kBasePack};
+                    if (fnAdd(pair, reqHandle, 0, 0)) {
+                        ++ops;
+                    }
+                }
+            }
+        }
+
+        if (ops == 0) {
+            reinterpret_cast<ReqReleaseFn>(g_base + kReqReleaseRva)(reqHandle);
+            return 0;
+        }
+
+        uint32_t completeCtx[2] = {pedPoolHandle, reqHandle};
+        uint32_t failCtx        = reqHandle;
+        alignas(16) Delegate onComplete{
+            completeCtx,
+            g_base + kReqOnCompleteRva,
+            g_base + kReqCopy8Rva,
+            g_base + kReqDestroyRva
+        };
+        alignas(16) Delegate onFail{
+            &failCtx,
+            g_base + kReqOnFailRva,
+            g_base + kReqCopy4Rva,
+            g_base + kReqDestroyRva
+        };
+
+        const uint8_t ok = reinterpret_cast<ReqSubmitFn>(g_base + kReqSubmitRva)(reqHandle, 1, &onComplete, &onFail);
+        if (!ok) {
+            reinterpret_cast<ReqReleaseFn>(g_base + kReqReleaseRva)(reqHandle);
+            return 0;
+        }
+        return ops;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+inline bool guardedHasKind3(uint64_t meta) {
+    if (!g_canKind3Req || !meta) return false;
+    ScopedEngineLock lock;
+    return guardedHasKind3Seh(meta) != 0;
+}
+
+inline int guardedKind3Batch(uint64_t cped, uint32_t ecs,
+                             const uint32_t* removeItems, uint32_t removeCount,
+                             const ItemPackPair* addPairs, uint32_t addCount) {
+    if (!g_canKind3Req || !cped || !ecs) return 0;
+    ScopedEngineLock lock;
+    return guardedKind3BatchSeh(cped, ecs, removeItems, removeCount, addPairs, addCount);
+}
+
 // ============================================================================
 //  High-Level MetaPed Helpers (outside __try, safe for C++ containers)
 // ============================================================================
@@ -1340,18 +1548,100 @@ inline SkinInfo readPedSkinInfo(const std::vector<WornItem>& w) {
     return info;
 }
 
-inline bool pinDonorOnce(DonorSlot slot) {
+inline bool resolveDonorKey(DonorSlot slot, uint8_t key16[16]) {
     const char* name = donorName(slot);
     if (!initMetaPed() || !g_canPin || !name) return false;
     uint32_t num = 0;
     if (guardedModel(modelKey64(name), &num) != 1) return false;
-    alignas(16) uint8_t key[16] = {};
     int got = -1;
-    for (int i = 0; i < 3 && got < 0; ++i) got = guardedLook(num, 0, key);
+    for (int i = 0; i < 3 && got < 0; ++i) got = guardedLook(num, 0, key16);
     uint32_t id = 0;
-    std::memcpy(&id, key, 4);
-    if (got < 0 || !id) return false;
+    std::memcpy(&id, key16, 4);
+    return got >= 0 && id != 0;
+}
+
+inline bool pinDonorOnce(DonorSlot slot) {
+    alignas(16) uint8_t key[16] = {};
+    if (!resolveDonorKey(slot, key)) return false;
     return guardedRequest(key) == 1;
+}
+
+// Attempts to make (item, gender, effPack) resolvable via BuildItemKey by pinning `donor`.
+// Avoids spinning multi-second WAIT() loops repeatedly when the donor is already resident
+// or just timed out streaming in (prevents 100s+ scriptMain freezes across pack/item probes).
+inline bool waitDonorForBuild(DonorSlot donor, uint32_t item, uint32_t gender, uint32_t effPack,
+                              uint8_t bkey[16], ULONGLONG maxWaitMs, const Ped* aliveCheckPed = nullptr) {
+    uint32_t got = 0;
+    if (guardedBuild(item, gender, effPack, bkey) == 1) std::memcpy(&got, bkey, 4);
+    if (got == item) return true;
+    if (donor == DONOR_NONE) return false;
+
+    const int dIdx = static_cast<int>(donor);
+    if (dIdx <= 0 || dIdx >= 5) return false;
+
+    alignas(16) uint8_t donorKey[16] = {};
+    if (!resolveDonorKey(donor, donorKey)) return false;
+
+    const ULONGLONG now0 = GetTickCount64();
+    if (guardedResident(donorKey) == 1) {
+        g_donorFailedTick[dIdx] = 0;
+        g_nextPinTick[dIdx]     = now0 + 3000ULL;
+        g_pinExpireTick[dIdx]   = now0 + 20000ULL;
+        // Donor was already resident & checked recently: its catalog is already registered,
+        // so refresh the pin without blocking and bail immediately on a miss.
+        if (g_donorReadyTick[dIdx] != 0 && (now0 - g_donorReadyTick[dIdx]) < 15000ULL) {
+            guardedRequest(donorKey);
+            if (guardedBuild(item, gender, effPack, bkey) == 1) std::memcpy(&got, bkey, 4);
+            return got == item;
+        }
+        // First time observing this donor resident in this window: give 1 short frame for DB registration.
+        guardedRequest(donorKey);
+        WAIT(80);
+        if (aliveCheckPed && !nat::doesEntityExist(*aliveCheckPed)) return false;
+        g_donorReadyTick[dIdx] = GetTickCount64();
+        if (guardedBuild(item, gender, effPack, bkey) == 1) std::memcpy(&got, bkey, 4);
+        return got == item;
+    }
+
+    // If this donor already failed to stream in moments ago, do not stack multi-second stalls.
+    if (g_donorFailedTick[dIdx] != 0 && (now0 - g_donorFailedTick[dIdx]) < 10000ULL) {
+        guardedRequest(donorKey);
+        return false;
+    }
+
+    const ULONGLONG t0 = now0;
+    ULONGLONG nextAsk  = 0;
+    ULONGLONG resSince = 0;
+    while (got != item && (GetTickCount64() - t0) < maxWaitMs) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= nextAsk) {
+            guardedRequest(donorKey);
+            nextAsk = now + 900ULL;
+        }
+        WAIT(80);
+        if (aliveCheckPed && !nat::doesEntityExist(*aliveCheckPed)) return false;
+        if (guardedBuild(item, gender, effPack, bkey) == 1) std::memcpy(&got, bkey, 4);
+        if (got == item) break;
+        if (guardedResident(donorKey) == 1) {
+            if (resSince == 0) {
+                resSince = GetTickCount64();
+            } else if ((GetTickCount64() - resSince) >= 320ULL) {
+                // Donor is resident and DB had >=320ms to register its catalog; piece does not exist here.
+                break;
+            }
+        }
+    }
+
+    const ULONGLONG doneNow = GetTickCount64();
+    if (got == item || guardedResident(donorKey) == 1) {
+        g_donorReadyTick[dIdx]  = doneNow;
+        g_donorFailedTick[dIdx] = 0;
+        g_nextPinTick[dIdx]     = doneNow + 3000ULL;
+        g_pinExpireTick[dIdx]   = doneNow + 20000ULL;
+    } else {
+        g_donorFailedTick[dIdx] = doneNow;
+    }
+    return got == item;
 }
 
 // State-7 safe: ALWAYS confirms item exists in DB via BuildItemKey BEFORE RequestMetaPedAsset!
@@ -1362,27 +1652,14 @@ inline bool ensurePieceReady(DonorSlot donor, uint32_t item, uint32_t pack, Piec
     const uint32_t effPack = pack ? pack : kBasePack;
 
     alignas(16) uint8_t bkey[16] = {};
-    uint32_t got = 0;
-    if (guardedBuild(item, gender, effPack, bkey) == 1) std::memcpy(&got, bkey, 4);
-    if (got != item && donor != DONOR_NONE) {
-        const ULONGLONG t0 = GetTickCount64();
-        ULONGLONG nextAsk  = 0;
-        while (got != item && (GetTickCount64() - t0) < 3500ULL) {
-            const ULONGLONG now = GetTickCount64();
-            if (now >= nextAsk) {
-                pinDonorOnce(donor);
-                nextAsk = now + 900ULL;
-            }
-            WAIT(80);
-            if (guardedBuild(item, gender, effPack, bkey) == 1) std::memcpy(&got, bkey, 4);
-        }
-    }
-    if (got != item) return false;
+    if (!waitDonorForBuild(donor, item, gender, effPack, bkey, 3500ULL)) return false;
 
     if (donor != DONOR_NONE) {
         const ULONGLONG now = GetTickCount64();
-        g_nextPinTick[donor]   = now + 3000ULL;
-        g_pinExpireTick[donor] = now + 20000ULL;
+        g_donorReadyTick[donor]  = now;
+        g_donorFailedTick[donor] = 0;
+        g_nextPinTick[donor]     = now + 3000ULL;
+        g_pinExpireTick[donor]   = now + 20000ULL;
     }
 
     bkey[10] = 0x0F;  // every LOD (matches 0x02F800E0 & Kerosene)
@@ -1433,6 +1710,23 @@ inline bool equipCategoryItem(const Ped& p, uint32_t cat, DonorSlot donor,
     return false;
 }
 
+inline bool isItemWorn(const std::vector<WornItem>& worn, uint32_t item) {
+    for (const auto& w : worn) {
+        if (w.item == item) return true;
+    }
+    return false;
+}
+
+inline void recordObservedPacks(const std::vector<WornItem>& worn, std::vector<uint32_t>& outPacks) {
+    for (const auto& w : worn) {
+        if (!w.hasKey || !w.keyLo) continue;
+        const uint32_t pk = static_cast<uint32_t>(w.keyLo >> 32);
+        if (pk && std::find(outPacks.begin(), outPacks.end(), pk) == outPacks.end()) {
+            outPacks.push_back(pk);
+        }
+    }
+}
+
 inline bool equipRawPieceKey(const Ped& p, uint64_t keyLo, uint32_t keyHi, uint32_t expectItem) {
     if (!initMetaPed() || !keyLo || !keyHi || !expectItem) return false;
     const uint32_t item   = static_cast<uint32_t>(keyLo);
@@ -1440,52 +1734,153 @@ inline bool equipRawPieceKey(const Ped& p, uint64_t keyLo, uint32_t keyHi, uint3
     const uint32_t gender = (keyHi & 0xFFu) >> 4;
     if (!item) return false;
 
-    // Confirm registered via BuildItemKey before requesting (zero State-7 poisoning)
-    alignas(16) uint8_t bkey[16] = {};
-    uint32_t got = 0;
-    if (guardedBuild(item, gender, pack ? pack : kBasePack, bkey) == 1) {
-        std::memcpy(&got, bkey, 4);
-    }
-    if (got != item) return false;
-
+    // Normalize LOD mask byte [10] = 0x0F (every LOD) so streaming & wearMetaPedPiece never drop LOD0
     alignas(16) uint8_t key16[16] = {};
     std::memcpy(key16, &keyLo, 8);
     std::memcpy(key16 + 8, &keyHi, 4);
+    key16[10] = 0x0Fu;
+    uint32_t normKeyHi = 0;
+    std::memcpy(&normKeyHi, key16 + 8, 4);
+
+    // If the exact live PieceKey captured before stripping is already resident in memory
+    // (e.g. trainer-unlocked DLC/wardrobe items), equip directly without touching RequestMetaPedAsset.
     int res = guardedResident(key16);
     if (res != 1) {
+        // Confirm registered via BuildItemKey before requesting (zero State-7 poisoning)
+        alignas(16) uint8_t bkey[16] = {};
+        uint32_t got = 0;
+        if (guardedBuild(item, gender, pack ? pack : kBasePack, bkey) == 1) {
+            std::memcpy(&got, bkey, 4);
+        }
+        if (got != item && pack == 0 && guardedBuild(item, gender, 0u, bkey) == 1) {
+            std::memcpy(&got, bkey, 4);
+        }
+        if (got != item && gender != 0 && guardedBuild(item, 0u, pack ? pack : kBasePack, bkey) == 1) {
+            std::memcpy(&got, bkey, 4);
+        }
+        if (got != item && guardedBuild(item, 0u, 0u, bkey) == 1) {
+            std::memcpy(&got, bkey, 4);
+        }
+        if (got != item) return false;
+
         const ULONGLONG t0 = GetTickCount64();
         ULONGLONG nextReq  = 0;
-        while (res != 1 && (GetTickCount64() - t0) < 2500ULL) {
+        while (res != 1 && (GetTickCount64() - t0) < 3000ULL) {
             const ULONGLONG now = GetTickCount64();
             if (now >= nextReq) {
                 guardedRequest(key16);
                 nextReq = now + 450ULL;
             }
-            WAIT(70);
+            WAIT(75);
             if (!nat::doesEntityExist(p)) return false;
             res = guardedResident(key16);
         }
     }
     if (res != 1) return false;
 
+    waitPedReadyToRender(p, 600);
+    if (!nat::doesEntityExist(p)) return false;
+
     for (int attempt = 0; attempt < 3; ++attempt) {
         if (!nat::doesEntityExist(p)) return false;
-        if (nat::wearMetaPedPiece(p, keyLo, keyHi, true)) {
-            for (int poll = 0; poll < 5; ++poll) {
-                WAIT(70);
+        if (nat::wearMetaPedPiece(p, keyLo, normKeyHi, true)) {
+            for (int poll = 0; poll < 8; ++poll) {
+                WAIT(75);
                 if (!nat::doesEntityExist(p)) return false;
                 std::vector<WornItem> w;
-                if (readWorn(p, w)) {
-                    for (const auto& x : w) {
-                        if (x.item == expectItem) return true;
-                    }
+                if (readWorn(p, w) && isItemWorn(w, expectItem)) {
+                    waitPedReadyToRender(p, 500);
+                    return true;
                 }
             }
+            waitPedReadyToRender(p, 500);
         } else {
             WAIT(100);
+            waitPedReadyToRender(p, 400);
         }
     }
     return false;
+}
+
+// State-7 safe verified equip by (item, gender, pack): builds a fresh 12-byte PieceKey,
+// streams it to residency, waits for the ped composite to settle, equips via WEAR_METAPED_PIECE,
+// and confirms via readWorn() before returning true.
+inline bool buildAndWearVerified(const Ped& p, uint32_t item, uint32_t gender, uint32_t pack,
+                                 bool allowZeroPack = false) {
+    if (!initMetaPed() || !item || !nat::doesEntityExist(p)) return false;
+    const uint32_t effPack = (pack || allowZeroPack) ? pack : kBasePack;
+
+    alignas(16) uint8_t bkey[16] = {};
+    uint32_t got = 0;
+    if (guardedBuild(item, gender, effPack, bkey) == 1) {
+        std::memcpy(&got, bkey, 4);
+    }
+    if (got != item) return false;
+
+    bkey[10] = 0x0Fu;
+    uint64_t keyLo = 0;
+    uint32_t keyHi = 0;
+    std::memcpy(&keyLo, bkey, 8);
+    std::memcpy(&keyHi, bkey + 8, 4);
+
+    int res = guardedResident(bkey);
+    if (res != 1) {
+        const ULONGLONG t0 = GetTickCount64();
+        ULONGLONG nextReq  = 0;
+        while (res != 1 && (GetTickCount64() - t0) < 3000ULL) {
+            const ULONGLONG now = GetTickCount64();
+            if (now >= nextReq) {
+                guardedRequest(bkey);
+                nextReq = now + 450ULL;
+            }
+            WAIT(75);
+            if (!nat::doesEntityExist(p)) return false;
+            res = guardedResident(bkey);
+        }
+    }
+    if (res != 1) return false;
+
+    waitPedReadyToRender(p, 600);
+    if (!nat::doesEntityExist(p)) return false;
+
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (!nat::doesEntityExist(p)) return false;
+        if (nat::wearMetaPedPiece(p, keyLo, keyHi, true)) {
+            for (int poll = 0; poll < 8; ++poll) {
+                WAIT(75);
+                if (!nat::doesEntityExist(p)) return false;
+                std::vector<WornItem> w;
+                if (readWorn(p, w) && isItemWorn(w, item)) {
+                    waitPedReadyToRender(p, 500);
+                    return true;
+                }
+            }
+            waitPedReadyToRender(p, 500);
+        } else {
+            WAIT(100);
+            waitPedReadyToRender(p, 400);
+        }
+    }
+    return false;
+}
+
+// Resolves a valid pack hash for Kind-3 ReqAdd when a saved item lacked a raw keyLo pack field.
+inline uint32_t resolvePackForItem(uint32_t item, uint32_t savedPack, uint32_t gender,
+                                   const std::vector<uint32_t>& observedPacks) {
+    if (savedPack) return savedPack;
+    alignas(16) uint8_t bkey[16] = {};
+    auto builds = [&](uint32_t pk) -> bool {
+        uint32_t got = 0;
+        if (guardedBuild(item, gender, pk, bkey) == 1) {
+            std::memcpy(&got, bkey, 4);
+        }
+        return got == item;
+    };
+    if (builds(kBasePack)) return kBasePack;
+    for (uint32_t pk : observedPacks) {
+        if (pk && pk != kBasePack && builds(pk)) return pk;
+    }
+    return kBasePack;
 }
 
 inline uint32_t nippleItemForSkin(uint32_t e56) {
@@ -2142,27 +2537,13 @@ inline bool equipRawKeyWithDonor(const Ped& p, uint64_t keyLo, uint32_t keyHi,
     // CRITICAL: ALWAYS confirm item is registered via BuildItemKey BEFORE calling RequestMetaPedAsset
     // so an unregistered piece never poisons its MetaPed asset slot to State 7.
     alignas(16) uint8_t bkey[16] = {};
-    uint32_t got = 0;
-    if (guardedBuild(item, gender, pack ? pack : kBasePack, bkey) == 1) std::memcpy(&got, bkey, 4);
-    if (got != item && donor != DONOR_NONE) {
-        const ULONGLONG t0 = GetTickCount64();
-        ULONGLONG nextAsk  = 0;
-        while (got != item && (GetTickCount64() - t0) < 4000ULL) {
-            const ULONGLONG now = GetTickCount64();
-            if (now >= nextAsk) {
-                pinDonorOnce(donor);
-                nextAsk = now + 1000ULL;
-            }
-            WAIT(100);
-            if (!nat::doesEntityExist(p)) return false;
-            if (guardedBuild(item, gender, pack ? pack : kBasePack, bkey) == 1) std::memcpy(&got, bkey, 4);
-        }
-    }
-    if (got != item) return false;
+    if (!waitDonorForBuild(donor, item, gender, pack ? pack : kBasePack, bkey, 4000ULL, &p)) return false;
     if (donor != DONOR_NONE) {
         const ULONGLONG now = GetTickCount64();
-        g_nextPinTick[donor]   = now + 3000ULL;
-        g_pinExpireTick[donor] = now + 20000ULL;
+        g_donorReadyTick[donor]  = now;
+        g_donorFailedTick[donor] = 0;
+        g_nextPinTick[donor]     = now + 3000ULL;
+        g_pinExpireTick[donor]   = now + 20000ULL;
     }
 
     alignas(16) uint8_t key16[16] = {};
@@ -2261,16 +2642,229 @@ struct SavedPieceKey {
 };
 
 struct SavedWardrobe {
-    uint32_t                        keyGender     = 0;      // MetaPed DB table slot (0 = human male & female, 1 = non-human)
-    bool                            isFemale      = false;  // Biological sex from !nat::isPedMale(ped)
+    uint32_t                        keyGender         = 0;      // MetaPed DB table slot (0 = human male & female, 1 = non-human)
+    bool                            isFemale          = false;  // Biological sex from !nat::isPedMale(ped)
     std::vector<SavedPieceKey>      removedItems;
+    std::vector<uint32_t>           observedPacks;     // Unique non-zero pack hashes seen on this ped before stripping
     std::vector<uint32_t>           addedAnatomyCats;
-    bool                            hasSavedExprs = false;  // Live CrExpressions body morphs captured before MetaPed mutation
+    bool                            hasSavedExprs     = false;  // Live CrExpressions body morphs captured before MetaPed mutation
     std::vector<SavedCharacterExpr> savedExprs;
+    // Active-scene undress enforcement state (re-strips if Ch.2 story scripts / rebuilds / mods re-equip clothes)
+    bool                            enforceActive     = false;
+    bool                            enforceFullStrip  = false;
+    uint32_t                        enforceSlotMask   = 0;
+    bool                            enforceVsu        = false;
+    vsu::UndressStage               enforceVsuStage   = vsu::UndressStage::Dressed;
+    bool                            enforceBottomOnly = false;
+    bool                            enforceAnatomy    = true;
+    FemaleAppearance                enforceFemApp     = {};
+    MaleAppearance                  enforceMaleApp    = {};
+    ULONGLONG                       lastEnforceMs     = 0;
+    int                             enforceAttempts   = 0;
+    bool                            enforceTugOfWar   = false;
 };
 
 namespace metaped_detail {
 inline std::unordered_map<PedMapKey, SavedWardrobe, PedMapHash> g_savedWardrobes;
+
+inline bool isProtagonistPed(const Ped& p) {
+    if (!p.valid() || !nat::doesEntityExist(p)) return false;
+    if (nat::isPedAPlayer(p)) return true;
+    const uint64_t mk = nat::getEntityModel(p);
+    return mk == vicepeds::kLuciaModelKey || mk == vicepeds::kJasonModelKey;
+}
+
+inline bool hasKind3Layer(const Ped& p) {
+    if (!g_canKind3Req) return false;
+    uint64_t cped = 0, meta = 0;
+    if (!getObjects(p, &cped, &meta)) return false;
+    return guardedHasKind3(meta);
+}
+
+// Strips `catsToRemove` (and corresponding `itemsToRemove`) from `ped`.
+// When `ped` has a Kind-3 composed outfit layer (story/wardrobe/save outfit, e.g. Lucia Ch.2),
+// submits a single batched Kind-3 clothing request so the composed outfit's own piece list is
+// updated (preventing immediate re-equip on rebuild), waits briefly for the async apply, and
+// falls back to direct RemoveCategories for any remaining categories (e.g. Layer-1 overrides).
+inline int stripCategoriesFromPed(const Ped& ped,
+                                  const std::vector<uint32_t>& catsToRemove,
+                                  const std::vector<SavedPieceKey>& itemsToRemove,
+                                  bool* outUsedKind3 = nullptr) {
+    if (outUsedKind3) *outUsedKind3 = false;
+    if (catsToRemove.empty()) return 0;
+
+    uint64_t cped = 0, meta = 0;
+    if (!getObjects(ped, &cped, &meta)) return 0;
+
+    std::vector<uint32_t> remainingCats = catsToRemove;
+
+    if (g_canKind3Req && !itemsToRemove.empty() && guardedHasKind3(meta) && readable(cped + kEcsOff, 4)) {
+        uint32_t ecs = 0;
+        std::memcpy(&ecs, reinterpret_cast<const void*>(cped + kEcsOff), 4);
+        std::vector<uint32_t> itemHashes;
+        itemHashes.reserve(itemsToRemove.size() * 2);
+        auto pushUniqueHash = [&](uint32_t h) {
+            if (h && std::find(itemHashes.begin(), itemHashes.end(), h) == itemHashes.end()) {
+                itemHashes.push_back(h);
+            }
+        };
+        for (const auto& sp : itemsToRemove) {
+            pushUniqueHash(sp.item);
+            if (sp.item && g_canLookup) {
+                uint32_t parent = 0, e56 = 0;
+                if (guardedReadItemSkinTag(sp.item, &parent, &e56) && parent && parent != sp.item) {
+                    pushUniqueHash(parent);
+                }
+            }
+        }
+        if (ecs && !itemHashes.empty() &&
+            guardedKind3Batch(cped, ecs, itemHashes.data(), static_cast<uint32_t>(itemHashes.size()), nullptr, 0) > 0) {
+            if (outUsedKind3) *outUsedKind3 = true;
+
+            // Poll briefly for the async Kind-3 outfit request to complete and apply
+            const ULONGLONG t0 = GetTickCount64();
+            std::vector<WornItem> afterWorn;
+            while ((GetTickCount64() - t0) < 650ULL) {
+                WAIT(40);
+                if (!nat::doesEntityExist(ped)) return static_cast<int>(catsToRemove.size());
+                if (readWorn(ped, afterWorn)) {
+                    bool anyLeft = false;
+                    for (uint32_t c : catsToRemove) {
+                        if (hasCategory(afterWorn, c)) {
+                            anyLeft = true;
+                            break;
+                        }
+                    }
+                    if (!anyLeft) break;
+                }
+            }
+            waitPedReadyToRender(ped, 500);
+            if (!nat::doesEntityExist(ped)) return static_cast<int>(catsToRemove.size());
+
+            // Check if any requested categories still remain (e.g. Layer-1 single-item override on top of Kind-3)
+            remainingCats.clear();
+            if (readWorn(ped, afterWorn)) {
+                for (uint32_t c : catsToRemove) {
+                    if (hasCategory(afterWorn, c)) {
+                        remainingCats.push_back(c);
+                    }
+                }
+            }
+            if (remainingCats.empty()) {
+                return static_cast<int>(catsToRemove.size());
+            }
+            // Refresh cped/meta after WAIT before direct fallback
+            if (!getObjects(ped, &cped, &meta)) {
+                return static_cast<int>(catsToRemove.size());
+            }
+        }
+    }
+
+    if (!remainingCats.empty()) {
+        const Slice sl{remainingCats.data(), static_cast<uint32_t>(remainingCats.size()), 0};
+        if (guardedRemove(cped, &sl)) {
+            // Let the MetaPed composite settle briefly so immediate readWorn/queryPedSlotMasks sees the strip
+            waitPedReadyToRender(ped, 450);
+            return static_cast<int>(catsToRemove.size());
+        }
+    }
+    return (outUsedKind3 && *outUsedKind3) ? static_cast<int>(catsToRemove.size()) : 0;
+}
+
+// Verified restore of a single SavedPieceKey: checks live readWorn first, tries normalized raw key,
+// then BuildItemKey with savedPack / kBasePack / pack=0 (catalog_sp) / observed ped packs.
+// Always waits for composite readiness and confirms via readWorn() before returning true.
+inline bool equipSavedPieceVerified(const Ped& ped, const SavedPieceKey& sp, uint32_t keyGender,
+                                    const std::vector<uint32_t>& observedPacks) {
+    if (!nat::doesEntityExist(ped) || !sp.item) return false;
+
+    std::vector<WornItem> liveWorn;
+    if (readWorn(ped, liveWorn) && isItemWorn(liveWorn, sp.item)) {
+        return true;
+    }
+
+    if (sp.hasKey && sp.keyLo && sp.keyHi) {
+        if (equipRawPieceKey(ped, sp.keyLo, sp.keyHi, sp.item)) {
+            return true;
+        }
+    }
+
+    const uint32_t savedPack = sp.keyLo ? static_cast<uint32_t>(sp.keyLo >> 32) : 0u;
+    if (savedPack && buildAndWearVerified(ped, sp.item, keyGender, savedPack)) {
+        return true;
+    }
+    if (savedPack != kBasePack && buildAndWearVerified(ped, sp.item, keyGender, kBasePack)) {
+        return true;
+    }
+    if (buildAndWearVerified(ped, sp.item, keyGender, 0u, /*allowZeroPack=*/true)) {
+        return true;
+    }
+    for (uint32_t pk : observedPacks) {
+        if (!pk || pk == savedPack || pk == kBasePack) continue;
+        if (buildAndWearVerified(ped, sp.item, keyGender, pk)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Batched Kind-3 restore helper shared by redressPed() and applyPedUndressMask().
+// Polls up to `pollMs` (exiting early as soon as all queued items appear in readWorn) and
+// waits for the ped composite to finish rendering before individual fallback checks run.
+inline bool tryKind3BatchRestore(const Ped& ped,
+                                 const std::vector<SavedPieceKey>& items,
+                                 bool skipSocks,
+                                 uint32_t keyGender,
+                                 const std::vector<uint32_t>& observedPacks,
+                                 ULONGLONG pollMs = 1500ULL) {
+    if (!g_canKind3Req || items.empty() || !nat::doesEntityExist(ped)) return false;
+    uint64_t cped = 0, meta = 0;
+    if (!getObjects(ped, &cped, &meta) || !guardedHasKind3(meta) || !readable(cped + kEcsOff, 4)) return false;
+
+    uint32_t ecs = 0;
+    std::memcpy(&ecs, reinterpret_cast<const void*>(cped + kEcsOff), 4);
+    if (!ecs) return false;
+
+    std::vector<ItemPackPair> addPairs;
+    addPairs.reserve(items.size());
+    for (const auto& sp : items) {
+        if (!sp.item) continue;
+        if (skipSocks && inList(kSocksCats, std::size(kSocksCats), sp.cat)) continue;
+        const uint32_t savedPack = sp.keyLo ? static_cast<uint32_t>(sp.keyLo >> 32) : 0u;
+        const uint32_t pk = resolvePackForItem(sp.item, savedPack, keyGender, observedPacks);
+        addPairs.push_back(ItemPackPair{sp.item, pk});
+    }
+    if (addPairs.empty()) return false;
+
+    waitPedReadyToRender(ped, 600);
+    if (!nat::doesEntityExist(ped)) return false;
+    if (!getObjects(ped, &cped, &meta) || !readable(cped + kEcsOff, 4)) return false;
+    std::memcpy(&ecs, reinterpret_cast<const void*>(cped + kEcsOff), 4);
+    if (!ecs) return false;
+
+    if (guardedKind3Batch(cped, ecs, nullptr, 0, addPairs.data(), static_cast<uint32_t>(addPairs.size())) <= 0) {
+        return false;
+    }
+
+    const ULONGLONG t0 = GetTickCount64();
+    std::vector<WornItem> afterWorn;
+    while ((GetTickCount64() - t0) < pollMs) {
+        WAIT(45);
+        if (!nat::doesEntityExist(ped)) break;
+        if (readWorn(ped, afterWorn)) {
+            bool allBack = true;
+            for (const auto& pr : addPairs) {
+                if (!isItemWorn(afterWorn, pr.item)) {
+                    allBack = false;
+                    break;
+                }
+            }
+            if (allBack) break;
+        }
+    }
+    waitPedReadyToRender(ped, 800);
+    return true;
+}
 }  // namespace metaped_detail
 
 // Expose cooperative render-ready gate in namespace ostim as well
@@ -2281,118 +2875,13 @@ constexpr uint32_t skyrimSlotBit(int slotNumber) {
     return (slotNumber >= 30 && slotNumber <= 61) ? (1u << (slotNumber - 30)) : 0u;
 }
 
-// ---- TEMPORARY DIAGNOSTICS (Lucia undress investigation) ----
-// Logs the ped's appearance layer kinds (meta+0x150 list, kind = [layer+0x3E8] & 0xF, 3 = composed
-// outfit) and, after a strip, whether the removed pieces come back. Read only, changes nothing.
-namespace metaped_detail {
-struct UndressDiag {
-    Ped                        ped;
-    std::vector<SavedPieceKey> removed;
-    ULONGLONG                  t0   = 0;
-    int                        step = 0;
-};
-inline std::vector<UndressDiag> g_undressDiag;
-inline constexpr ULONGLONG kDiagAtMs[] = {250, 1000, 2000, 4000, 8000};
-
-__declspec(noinline) inline int readLayerKindsSeh(uint64_t meta, uint8_t* kinds, int max) {
-    __try {
-        const uint32_t n   = *reinterpret_cast<const uint32_t*>(meta + 0x154);
-        const uint64_t arr = *reinterpret_cast<const uint64_t*>(meta + 0x158);
-        if (n > 64 || (n && !arr)) return -1;
-        int k = 0;
-        for (uint32_t i = 0; i < n && k < max; ++i) {
-            const uint64_t layer = reinterpret_cast<const uint64_t*>(arr)[i];
-            kinds[k++] = layer ? static_cast<uint8_t>(*reinterpret_cast<const uint8_t*>(layer + 0x3E8) & 0xF)
-                               : static_cast<uint8_t>(0xFF);
-        }
-        return k;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return -1;
-    }
-}
-
-inline void describeLayers(const Ped& p, char* out, size_t cap) {
-    uint64_t cped = 0, meta = 0;
-    if (!getObjects(p, &cped, &meta)) {
-        std::snprintf(out, cap, "unreadable");
-        return;
-    }
-    uint8_t kinds[32] = {};
-    int n = -1;
-    {
-        ScopedEngineLock lock;
-        n = readLayerKindsSeh(meta, kinds, 32);
-    }
-    if (n < 0) {
-        std::snprintf(out, cap, "fault");
-        return;
-    }
-    size_t len = static_cast<size_t>(std::snprintf(out, cap, "n=%d [", n));
-    for (int i = 0; i < n && len + 4 < cap; ++i) {
-        len += static_cast<size_t>(std::snprintf(out + len, cap - len, i ? " %u" : "%u", kinds[i]));
-    }
-    if (len + 2 < cap) std::snprintf(out + len, cap - len, "]");
-}
-}  // namespace metaped_detail
-
-inline void tickUndressDiag() {
-    using namespace metaped_detail;
-    if (g_undressDiag.empty()) return;
-    const ULONGLONG now = GetTickCount64();
-    for (size_t i = 0; i < g_undressDiag.size();) {
-        UndressDiag& d = g_undressDiag[i];
-        if (now - d.t0 < kDiagAtMs[d.step]) {
-            ++i;
-            continue;
-        }
-        if (!nat::doesEntityExist(d.ped)) {
-            g_undressDiag.erase(g_undressDiag.begin() + static_cast<std::ptrdiff_t>(i));
-            continue;
-        }
-        std::vector<WornItem> worn;
-        const bool ok = readWorn(d.ped, worn);
-        int back = 0, catRefilled = 0;
-        char items[256] = {};
-        size_t len = 0;
-        for (const auto& r : d.removed) {
-            bool sameItem = false, sameCat = false;
-            for (const auto& w : worn) {
-                if (w.item == r.item) sameItem = true;
-                if (w.cat == r.cat) sameCat = true;
-            }
-            if (sameItem) {
-                ++back;
-                if (len + 20 < sizeof(items)) {
-                    len += static_cast<size_t>(std::snprintf(items + len, sizeof(items) - len, "%s%08X:%08X",
-                                                             len ? " " : "", r.cat, r.item));
-                }
-            } else if (sameCat) {
-                ++catRefilled;
-            }
-        }
-        char layers[128] = {};
-        describeLayers(d.ped, layers, sizeof(layers));
-        char logBuf[512];
-        std::snprintf(logBuf, sizeof(logBuf),
-                      "[OStimGTA] DIAG undress: ped=%016llX t=%llums worn=%d back=%d/%d catOther=%d layers=%s items=[%s]",
-                      static_cast<unsigned long long>(d.ped.b), static_cast<unsigned long long>(now - d.t0),
-                      ok ? static_cast<int>(worn.size()) : -1, back, static_cast<int>(d.removed.size()), catRefilled,
-                      layers, items);
-        logLine(logBuf);
-        if (++d.step >= static_cast<int>(std::size(kDiagAtMs))) {
-            g_undressDiag.erase(g_undressDiag.begin() + static_cast<std::ptrdiff_t>(i));
-            continue;
-        }
-        ++i;
-    }
-}
-
 // Strips requested Skyrim slot mask categories (or fullStrip) from an adult living human ped,
 // saving every removed item's 12-byte PieceKey first so redressPed() cleanly restores the outfit.
 // Returns the number of categories stripped.
 inline int undressPed(Ped ped, uint32_t skyrimSlotMask, bool fullStrip, bool applyAnatomy = true,
                       const FemaleAppearance* femApp = nullptr,
-                      const MaleAppearance* maleApp = nullptr) {
+                      const MaleAppearance* maleApp = nullptr,
+                      bool isEnforcePass = false) {
     using namespace metaped_detail;
     if (!safety::isAdultLivingHumanPed(ped)) return 0;
     if (vicepeds::isCustomPed(ped)) {
@@ -2413,9 +2902,9 @@ inline int undressPed(Ped ped, uint32_t skyrimSlotMask, bool fullStrip, bool app
     std::vector<WornItem> worn;
     if (!readWorn(ped, worn) || worn.empty()) return 0;
 
-    const bool isPlayer   = nat::isPedAPlayer(ped);
+    const bool isProtag   = isProtagonistPed(ped);
     const bool skinBody   = hasSkinBody(worn);
-    const bool bodySafe   = isPlayer || hasBodyLayers(worn);
+    const bool bodySafe   = isProtag || hasBodyLayers(worn);
 
     // Map Skyrim OStim slot masks (bit = 1 << (slot - 30)):
     //   slot 30/31 = head/hairgear, slot 32 = torso/body, slot 33/34 = hands/forearms,
@@ -2505,44 +2994,68 @@ inline int undressPed(Ped ped, uint32_t skyrimSlotMask, bool fullStrip, bool app
                 (!hasCategory(worn, kCatMaleGenitals) ||
                  ((malePubic == 1 || malePubic == 2) && !hasCategory(worn, kCatGenitalHair))))));
 
+    const PedMapKey mapKey{ped.a, ped.b};
     if (catsToRemove.empty() && !needAnatomyPass) {
+        if (!isEnforcePass) {
+            auto it = g_savedWardrobes.find(mapKey);
+            if (it != g_savedWardrobes.end() && !it->second.enforceTugOfWar) {
+                it->second.enforceActive    = true;
+                it->second.enforceVsu       = false;
+                it->second.enforceFullStrip = it->second.enforceFullStrip || fullStrip;
+                it->second.enforceSlotMask |= skyrimSlotMask;
+                it->second.enforceAnatomy   = applyAnatomy;
+                if (femApp)  it->second.enforceFemApp  = *femApp;
+                if (maleApp) it->second.enforceMaleApp = *maleApp;
+                it->second.enforceAttempts  = 0;
+            }
+        }
         return 0;  // Already stripped & anatomy present (e.g. by BodyDetails) — zero WAITs
     }
 
     // Wait for any in-flight RAGE GPU MetaPed composite build to finish before mutating
     const bool readyBefore = waitPedReadyToRender(ped, 800);
     if (!nat::doesEntityExist(ped)) return 0;
+    metaped_detail::g_lowerUndressCache.erase(metaped_detail::pedLiftKey(ped));
 
-    const PedMapKey mapKey{ped.a, ped.b};
     SavedWardrobe& saved = g_savedWardrobes[mapKey];
     saved.keyGender = keyGender;
     saved.isFemale  = isFemale;
+    recordObservedPacks(worn, saved.observedPacks);
     if (!saved.hasSavedExprs && readAllExprs(ped, saved.savedExprs)) {
         saved.hasSavedExprs = true;
+    }
+    if (!isEnforcePass && !saved.enforceTugOfWar) {
+        saved.enforceActive    = true;
+        saved.enforceVsu       = false;
+        saved.enforceFullStrip = saved.enforceFullStrip || fullStrip;
+        saved.enforceSlotMask |= skyrimSlotMask;
+        saved.enforceAnatomy   = applyAnatomy;
+        if (femApp)  saved.enforceFemApp  = *femApp;
+        if (maleApp) saved.enforceMaleApp = *maleApp;
+        saved.enforceAttempts  = 0;
+        saved.lastEnforceMs    = GetTickCount64();
     }
     const size_t addedBefore = saved.addedAnatomyCats.size();
 
     int strippedCount = 0;
+    bool usedKind3 = false;
     if (!catsToRemove.empty()) {
-        // Save every removed PieceKey BEFORE mutating MetaPed
-        for (const auto& sp : newlyRemoved) {
-            bool exists = false;
-            for (const auto& prev : saved.removedItems) {
-                if (prev.item == sp.item && prev.cat == sp.cat) {
-                    exists = true;
-                    break;
+        // Save every removed PieceKey BEFORE mutating MetaPed.
+        // On an enforcement re-strip, keep the original pre-scene outfit intact if already saved
+        // (e.g. if Ch.2 put a different fallback outfit on Lucia after the first strip).
+        if (!isEnforcePass || saved.removedItems.empty()) {
+            for (const auto& sp : newlyRemoved) {
+                bool exists = false;
+                for (const auto& prev : saved.removedItems) {
+                    if (prev.item == sp.item && prev.cat == sp.cat) {
+                        exists = true;
+                        break;
+                    }
                 }
-            }
-            if (!exists) saved.removedItems.push_back(sp);
-        }
-
-        uint64_t cped = 0, meta = 0;
-        if (getObjects(ped, &cped, &meta)) {
-            const Slice sl{catsToRemove.data(), static_cast<uint32_t>(catsToRemove.size()), 0};
-            if (guardedRemove(cped, &sl)) {
-                strippedCount = static_cast<int>(catsToRemove.size());
+                if (!exists) saved.removedItems.push_back(sp);
             }
         }
+        strippedCount = stripCategoriesFromPed(ped, catsToRemove, newlyRemoved, &usedKind3);
     }
 
     int readyMid = -1;
@@ -2551,7 +3064,7 @@ inline int undressPed(Ped ped, uint32_t skyrimSlotMask, bool fullStrip, bool app
             readyMid = waitPedReadyToRender(ped, 600) ? 1 : 0;
         }
         if (nat::doesEntityExist(ped)) {
-            applyMatchedAnatomy(ped, saved.isFemale, isPlayer,
+            applyMatchedAnatomy(ped, saved.isFemale, isProtag,
                                 wantAnatomyEquip && stripTorso,
                                 wantAnatomyEquip && stripLower,
                                 saved.keyGender, saved.addedAnatomyCats,
@@ -2573,36 +3086,18 @@ inline int undressPed(Ped ped, uint32_t skyrimSlotMask, bool fullStrip, bool app
     {
         char logBuf[256];
         std::snprintf(logBuf, sizeof(logBuf),
-                      "[OStimGTA] MetaPed undress: ped=%016llX mask=0x%08X full=%d ready=%d/%d skin=%d stripped=%d equipped=%d",
+                      "[OStimGTA] MetaPed undress: ped=%016llX mask=0x%08X full=%d kind3=%d enf=%d ready=%d/%d skin=%d stripped=%d equipped=%d",
                       static_cast<unsigned long long>(ped.a),
                       skyrimSlotMask,
                       fullStrip ? 1 : 0,
+                      usedKind3 ? 1 : 0,
+                      isEnforcePass ? 1 : 0,
                       readyBefore ? 1 : 0,
                       readyMid,
                       skinBody ? 1 : 0,
                       strippedCount,
                       equippedCount);
         logLine(logBuf);
-    }
-
-    // TEMPORARY DIAGNOSTICS
-    {
-        char layers[128] = {};
-        describeLayers(ped, layers, sizeof(layers));
-        char logBuf[256];
-        std::snprintf(logBuf, sizeof(logBuf), "[OStimGTA] DIAG undress: ped=%016llX/%016llX player=%d layers=%s",
-                      static_cast<unsigned long long>(ped.a), static_cast<unsigned long long>(ped.b),
-                      isPlayer ? 1 : 0, layers);
-        logLine(logBuf);
-        if (strippedCount > 0 && !newlyRemoved.empty()) {
-            for (size_t i = 0; i < g_undressDiag.size(); ++i) {
-                if (g_undressDiag[i].ped.a == ped.a && g_undressDiag[i].ped.b == ped.b) {
-                    g_undressDiag.erase(g_undressDiag.begin() + static_cast<std::ptrdiff_t>(i));
-                    break;
-                }
-            }
-            g_undressDiag.push_back(UndressDiag{ped, newlyRemoved, GetTickCount64(), 0});
-        }
     }
 
     return strippedCount;
@@ -2614,7 +3109,8 @@ inline int undressPed(Ped ped, uint32_t skyrimSlotMask, bool fullStrip, bool app
 inline int undressPedVsuStage(Ped ped, vsu::UndressStage stage, bool bottomOnly,
                               bool applyAnatomy = true,
                               const FemaleAppearance* femApp = nullptr,
-                              const MaleAppearance* maleApp = nullptr) {
+                              const MaleAppearance* maleApp = nullptr,
+                              bool isEnforcePass = false) {
     using namespace metaped_detail;
     if (stage == vsu::UndressStage::Dressed) return 0;
     if (!safety::isAdultLivingHumanPed(ped)) return 0;
@@ -2633,10 +3129,31 @@ inline int undressPedVsuStage(Ped ped, vsu::UndressStage stage, bool bottomOnly,
     std::vector<WornItem> worn;
     if (!readWorn(ped, worn) || worn.empty()) return 0;
 
-    const bool isPlayer = nat::isPedAPlayer(ped);
+    const bool isProtag = isProtagonistPed(ped);
     const bool skinBody = hasSkinBody(worn);
-    const bool bodySafe = isPlayer || hasBodyLayers(worn);
+    const bool     bodySafe  = isProtag || hasBodyLayers(worn);
+    const uint32_t keyGender = (readBodyGender(ped) == 1) ? 1u : 0u;
+    const bool     isFemale  = !nat::isPedMale(ped);
     const vsu::StageCategoryFlags fl = vsu::computeStageFlags(stage, bottomOnly);
+
+    // Check whether the ped actually wears separate underwear beneath outer/mid layers.
+    // Most GTA VI peds have no separate panties/boxers under shorts/pants, and many female
+    // outfits have no separate bra under tanktops/t-shirts; at Stage 2 (Underwear), never strip
+    // mid garments (or one-piece dresses/costumes) unless underwear is actually worn underneath,
+    // so Stage 2 stays genuinely half-undressed instead of stripping bare without anatomy.
+    bool hasUnderUpper = false;
+    bool hasUnderLower = false;
+    for (const auto& x : worn) {
+        if (inList(kUnderUpperCats, std::size(kUnderUpperCats), x.cat)) hasUnderUpper = true;
+        if (inList(kUnderLowerCats, std::size(kUnderLowerCats), x.cat)) hasUnderLower = true;
+    }
+    static constexpr uint32_t kOnePieceCats[] = {
+        0xE067789Fu, 0xF6DA9DB6u, 0x98647411u, // dress
+        0x596DBAB8u, 0x9C8E8332u, 0xA5314752u, // costume
+        0xF6D4976Du, 0xF9DC7A39u, 0xC97D976Au, // cycling
+    };
+    const bool allowUpperMidStrip = fl.stripMidUpper && (!isFemale || fl.stripUnderUpper || hasUnderUpper);
+    const bool allowLowerMidStrip = fl.stripMidLower && (fl.stripUnderLower || hasUnderLower);
 
     std::vector<uint32_t> catsToRemove;
     std::vector<SavedPieceKey> newlyRemoved;
@@ -2646,17 +3163,22 @@ inline int undressPedVsuStage(Ped ped, vsu::UndressStage stage, bool bottomOnly,
         if (fl.stripHeadgear && inList(kHeadgearCats, std::size(kHeadgearCats), x.cat)) take = true;
         if (fl.stripHands && inList(kHandsCats, std::size(kHandsCats), x.cat)) take = true;
         if (fl.stripBodyGear && inList(kBodyGearCats, std::size(kBodyGearCats), x.cat)) take = true;
-        if (fl.stripFeet && inList(kFeetCats, std::size(kFeetCats), x.cat)) take = true;
+        if (fl.stripShoes && inList(kShoesCats, std::size(kShoesCats), x.cat)) take = true;
+        if (fl.stripSocks && inList(kSocksCats, std::size(kSocksCats), x.cat)) take = true;
 
         if (bodySafe) {
             if (fl.stripOuterUpper && inList(kOuterUpperCats, std::size(kOuterUpperCats), x.cat)) take = true;
-            if (fl.stripMidUpper   && inList(kMidUpperCats,   std::size(kMidUpperCats),   x.cat)) take = true;
+            if (allowUpperMidStrip && inList(kMidUpperCats, std::size(kMidUpperCats), x.cat)) {
+                if (!inList(kOnePieceCats, std::size(kOnePieceCats), x.cat) || fl.stripUnderLower || hasUnderLower) {
+                    take = true;
+                }
+            }
             if (fl.stripUnderUpper && inList(kUnderUpperCats, std::size(kUnderUpperCats), x.cat)) take = true;
-            if (fl.stripMidLower   && inList(kMidLowerCats,   std::size(kMidLowerCats),   x.cat)) take = true;
+            if (allowLowerMidStrip && inList(kMidLowerCats, std::size(kMidLowerCats), x.cat)) take = true;
             if (fl.stripUnderLower && inList(kUnderLowerCats, std::size(kUnderLowerCats), x.cat)) take = true;
         }
         if (skinBody) {
-            if ((fl.stripUnderUpper || fl.stripUnderLower || (!bottomOnly && fl.stripMidUpper && fl.stripMidLower)) &&
+            if ((fl.stripUnderUpper || fl.stripUnderLower) &&
                 inList(kSkinBackedFullCats, std::size(kSkinBackedFullCats), x.cat)) {
                 take = true;
             }
@@ -2684,8 +3206,6 @@ inline int undressPedVsuStage(Ped ped, vsu::UndressStage stage, bool bottomOnly,
         }
     }
 
-    const uint32_t keyGender = (readBodyGender(ped) == 1) ? 1u : 0u;
-    const bool     isFemale  = !nat::isPedMale(ped);
     const bool hasWrongFemAnatomy = !isFemale && (
         hasCategory(worn, kCatFemaleNipples) ||
         hasCategory(worn, kCatAreolaA) ||
@@ -2712,42 +3232,67 @@ inline int undressPedVsuStage(Ped ped, vsu::UndressStage stage, bool bottomOnly,
                 (!hasCategory(worn, kCatMaleGenitals) ||
                  ((malePubic == 1 || malePubic == 2) && !hasCategory(worn, kCatGenitalHair))))));
 
+    const PedMapKey mapKey{ped.a, ped.b};
     if (catsToRemove.empty() && !needAnatomyPass) {
+        if (!isEnforcePass) {
+            auto it = g_savedWardrobes.find(mapKey);
+            if (it != g_savedWardrobes.end() && !it->second.enforceTugOfWar) {
+                it->second.enforceActive     = true;
+                it->second.enforceVsu        = true;
+                if (static_cast<uint8_t>(stage) > static_cast<uint8_t>(it->second.enforceVsuStage)) {
+                    it->second.enforceVsuStage = stage;
+                }
+                it->second.enforceBottomOnly = bottomOnly;
+                it->second.enforceAnatomy    = applyAnatomy;
+                if (femApp)  it->second.enforceFemApp  = *femApp;
+                if (maleApp) it->second.enforceMaleApp = *maleApp;
+                it->second.enforceAttempts   = 0;
+            }
+        }
         return 0;
     }
 
     waitPedReadyToRender(ped, 800);
     if (!nat::doesEntityExist(ped)) return 0;
 
-    const PedMapKey mapKey{ped.a, ped.b};
     SavedWardrobe& saved = g_savedWardrobes[mapKey];
     saved.keyGender = keyGender;
     saved.isFemale  = isFemale;
+    recordObservedPacks(worn, saved.observedPacks);
     if (!saved.hasSavedExprs && readAllExprs(ped, saved.savedExprs)) {
         saved.hasSavedExprs = true;
+    }
+    if (!isEnforcePass && !saved.enforceTugOfWar) {
+        saved.enforceActive     = true;
+        saved.enforceVsu        = true;
+        if (static_cast<uint8_t>(stage) > static_cast<uint8_t>(saved.enforceVsuStage)) {
+            saved.enforceVsuStage = stage;
+        }
+        saved.enforceBottomOnly = bottomOnly;
+        saved.enforceAnatomy    = applyAnatomy;
+        if (femApp)  saved.enforceFemApp  = *femApp;
+        if (maleApp) saved.enforceMaleApp = *maleApp;
+        saved.enforceAttempts   = 0;
+        saved.lastEnforceMs     = GetTickCount64();
     }
     const size_t addedBefore = saved.addedAnatomyCats.size();
 
     int strippedCount = 0;
+    bool usedKind3 = false;
     if (!catsToRemove.empty()) {
-        for (const auto& sp : newlyRemoved) {
-            bool exists = false;
-            for (const auto& prev : saved.removedItems) {
-                if (prev.item == sp.item && prev.cat == sp.cat) {
-                    exists = true;
-                    break;
+        if (!isEnforcePass || saved.removedItems.empty()) {
+            for (const auto& sp : newlyRemoved) {
+                bool exists = false;
+                for (const auto& prev : saved.removedItems) {
+                    if (prev.item == sp.item && prev.cat == sp.cat) {
+                        exists = true;
+                        break;
+                    }
                 }
-            }
-            if (!exists) saved.removedItems.push_back(sp);
-        }
-
-        uint64_t cped = 0, meta = 0;
-        if (getObjects(ped, &cped, &meta)) {
-            const Slice sl{catsToRemove.data(), static_cast<uint32_t>(catsToRemove.size()), 0};
-            if (guardedRemove(cped, &sl)) {
-                strippedCount = static_cast<int>(catsToRemove.size());
+                if (!exists) saved.removedItems.push_back(sp);
             }
         }
+        strippedCount = stripCategoriesFromPed(ped, catsToRemove, newlyRemoved, &usedKind3);
     }
 
     if (needAnatomyPass) {
@@ -2755,7 +3300,7 @@ inline int undressPedVsuStage(Ped ped, vsu::UndressStage stage, bool bottomOnly,
             waitPedReadyToRender(ped, 600);
         }
         if (nat::doesEntityExist(ped)) {
-            applyMatchedAnatomy(ped, saved.isFemale, isPlayer,
+            applyMatchedAnatomy(ped, saved.isFemale, isProtag,
                                 wantAnatomyEquip && fl.equipUpperAnatomy,
                                 wantAnatomyEquip && fl.equipLowerAnatomy,
                                 saved.keyGender, saved.addedAnatomyCats,
@@ -2775,16 +3320,527 @@ inline int undressPedVsuStage(Ped ped, vsu::UndressStage stage, bool bottomOnly,
     {
         char logBuf[256];
         std::snprintf(logBuf, sizeof(logBuf),
-                      "[OStimGTA] VSU undress: ped=%016llX stage=%s(%u) bottomOnly=%d stripped=%d equipped=%d",
+                      "[OStimGTA] VSU undress: ped=%016llX stage=%s(%u) bottomOnly=%d kind3=%d enf=%d stripped=%d equipped=%d",
                       static_cast<unsigned long long>(ped.a),
                       vsu::vsuStageShortName(stage, false),
                       static_cast<unsigned>(stage),
                       bottomOnly ? 1 : 0,
+                      usedKind3 ? 1 : 0,
+                      isEnforcePass ? 1 : 0,
                       strippedCount,
                       equippedCount);
         logLine(logBuf);
     }
     return strippedCount;
+}
+
+// Maps a MetaPed clothing category hash to its logical ClothSlot (type-based, never item ID).
+inline bool categoryToClothSlot(uint32_t cat, vsu::ClothSlot& out) {
+    using namespace metaped_detail;
+    if (inList(kHeadgearCats, std::size(kHeadgearCats), cat))      { out = vsu::ClothSlot::Headgear;   return true; }
+    if (inList(kOuterUpperCats, std::size(kOuterUpperCats), cat))  { out = vsu::ClothSlot::OuterUpper; return true; }
+    if (inList(kHandsCats, std::size(kHandsCats), cat))            { out = vsu::ClothSlot::Hands;      return true; }
+    if (inList(kBodyGearCats, std::size(kBodyGearCats), cat))      { out = vsu::ClothSlot::BodyGear;   return true; }
+    if (inList(kShoesCats, std::size(kShoesCats), cat))            { out = vsu::ClothSlot::Shoes;      return true; }
+    if (inList(kSocksCats, std::size(kSocksCats), cat))            { out = vsu::ClothSlot::Socks;      return true; }
+    if (inList(kUnderUpperCats, std::size(kUnderUpperCats), cat))  { out = vsu::ClothSlot::UnderUpper; return true; }
+    if (inList(kUnderLowerCats, std::size(kUnderLowerCats), cat))  { out = vsu::ClothSlot::UnderLower; return true; }
+    if (inList(kMidUpperCats, std::size(kMidUpperCats), cat) ||
+        inList(kSkinBackedUpperCats, std::size(kSkinBackedUpperCats), cat) ||
+        inList(kSkinBackedFullCats, std::size(kSkinBackedFullCats), cat)) {
+        out = vsu::ClothSlot::MidUpper;
+        return true;
+    }
+    if (inList(kMidLowerCats, std::size(kMidLowerCats), cat) ||
+        inList(kSkinBackedLowerCats, std::size(kSkinBackedLowerCats), cat)) {
+        out = vsu::ClothSlot::MidLower;
+        return true;
+    }
+    return false;
+}
+
+// Queries which ClothSlots are currently worn on `ped` and which have saved stripped items in g_savedWardrobes.
+inline void queryPedSlotMasks(Ped ped, uint16_t& outWornMask, uint16_t& outStrippedMask) {
+    using namespace metaped_detail;
+    outWornMask     = 0;
+    outStrippedMask = 0;
+    if (!ped.valid() || !nat::doesEntityExist(ped)) return;
+    if (g_initState <= 0) initMetaPed();
+    if (g_initState <= 0) return;
+
+    std::vector<WornItem> worn;
+    if (readWorn(ped, worn)) {
+        for (const auto& w : worn) {
+            vsu::ClothSlot sl{};
+            if (categoryToClothSlot(w.cat, sl)) {
+                outWornMask |= vsu::slotBit(sl);
+            }
+        }
+    }
+    auto it = g_savedWardrobes.find(PedMapKey{ped.a, ped.b});
+    if (it != g_savedWardrobes.end()) {
+        for (const auto& sp : it->second.removedItems) {
+            vsu::ClothSlot sl{};
+            if (categoryToClothSlot(sp.cat, sl)) {
+                outStrippedMask |= vsu::slotBit(sl);
+            }
+        }
+    }
+}
+
+// Applies an exact type-based undress bitmask (`targetStripMask`, bits of vsu::ClothSlot) to `ped`:
+//   - Any currently worn item whose slot bit is 1 in `targetStripMask` is stripped & saved in g_savedWardrobes.
+//   - Any saved item in g_savedWardrobes whose slot bit is 0 in `targetStripMask` is restored cleanly.
+//   - Anatomy is equipped/removed automatically to match exposed torso/lower body without clipping.
+// MUST be called strictly on the scriptMain fiber.
+inline int applyPedUndressMask(Ped ped, uint16_t targetStripMask, bool applyAnatomy = true,
+                               const FemaleAppearance* femApp = nullptr,
+                               const MaleAppearance* maleApp = nullptr) {
+    using namespace metaped_detail;
+    if (!safety::isAdultLivingHumanPed(ped)) return 0;
+    if (vicepeds::isCustomPed(ped)) return 0;
+    if (!initMetaPed() || !g_canRemove) return 0;
+
+    patchIntimateGate();
+    std::vector<WornItem> worn;
+    if (!readWorn(ped, worn) || worn.empty()) return 0;
+
+    const bool isPlayer = nat::isPedAPlayer(ped);
+    const bool isProtag = isProtagonistPed(ped);
+    const bool skinBody = hasSkinBody(worn);
+    const bool bodySafe = isProtag || hasBodyLayers(worn);
+    const uint32_t keyGender = (readBodyGender(ped) == 1) ? 1u : 0u;
+    const bool isFemale = !nat::isPedMale(ped);
+
+    // 1. Collect currently worn items to strip (slot bit == 1)
+    std::vector<uint32_t> catsToRemove;
+    std::vector<SavedPieceKey> newlyRemoved;
+    for (const auto& x : worn) {
+        vsu::ClothSlot sl{};
+        if (!categoryToClothSlot(x.cat, sl)) continue;
+        if ((targetStripMask & vsu::slotBit(sl)) == 0) continue;
+
+        // Hole-free safety for torso/lower body items
+        const bool isBodyCoveredSlot =
+            (sl == vsu::ClothSlot::OuterUpper || sl == vsu::ClothSlot::MidUpper ||
+             sl == vsu::ClothSlot::MidLower   || sl == vsu::ClothSlot::UnderUpper ||
+             sl == vsu::ClothSlot::UnderLower);
+        if (isBodyCoveredSlot && !bodySafe) continue;
+        if ((inList(kSkinBackedFullCats, std::size(kSkinBackedFullCats), x.cat) ||
+             inList(kSkinBackedUpperCats, std::size(kSkinBackedUpperCats), x.cat) ||
+             inList(kSkinBackedLowerCats, std::size(kSkinBackedLowerCats), x.cat)) && !skinBody) {
+            continue;
+        }
+
+        if (std::find(catsToRemove.begin(), catsToRemove.end(), x.cat) == catsToRemove.end()) {
+            catsToRemove.push_back(x.cat);
+        }
+        if (x.item != 0) {
+            SavedPieceKey sp{};
+            sp.item   = x.item;
+            sp.cat    = x.cat;
+            sp.keyLo  = x.keyLo;
+            sp.keyHi  = x.keyHi;
+            sp.hasKey = x.hasKey;
+            newlyRemoved.push_back(sp);
+        }
+    }
+
+    // 2. Collect saved items to restore (slot bit == 0)
+    const PedMapKey mapKey{ped.a, ped.b};
+    std::vector<SavedPieceKey> toRestore;
+    std::vector<SavedPieceKey> remainingSaved;
+    bool hasExistingSaved = false;
+    {
+        auto it = g_savedWardrobes.find(mapKey);
+        if (it != g_savedWardrobes.end()) {
+            hasExistingSaved = true;
+            for (const auto& sp : it->second.removedItems) {
+                vsu::ClothSlot sl{};
+                if (categoryToClothSlot(sp.cat, sl) && (targetStripMask & vsu::slotBit(sl)) == 0) {
+                    toRestore.push_back(sp);
+                } else {
+                    remainingSaved.push_back(sp);
+                }
+            }
+        }
+    }
+
+    if (catsToRemove.empty() && toRestore.empty()) {
+        return 0;
+    }
+
+    waitPedReadyToRender(ped, 800);
+    if (!nat::doesEntityExist(ped)) return 0;
+
+    SavedWardrobe& saved = g_savedWardrobes[mapKey];
+    saved.keyGender = keyGender;
+    saved.isFemale  = isFemale;
+    // Manual per-slot / preset adjustment takes priority over automatic VSU / full-strip enforcement
+    // (on BOTH stripping a single slot and restoring a single slot).
+    saved.enforceActive = false;
+    recordObservedPacks(worn, saved.observedPacks);
+    if (!saved.hasSavedExprs && readAllExprs(ped, saved.savedExprs)) {
+        saved.hasSavedExprs = true;
+    }
+
+    // Remove OStimGTA-added anatomy if we are restoring covering upper or lower garments
+    // (never strip pre-existing female nipples/areolas — GitHub Issue #6).
+    // For males restoring lower garments, ALWAYS strip kCatMaleGenitals (even if not tracked in
+    // saved.addedAnatomyCats, e.g. after a previous scene with redressOnEnd=false) so the penis
+    // never clips through pants/shorts — matching redressPed().
+    bool restoringLower = false;
+    bool restoringUpper = false;
+    for (const auto& sp : toRestore) {
+        vsu::ClothSlot sl{};
+        if (!categoryToClothSlot(sp.cat, sl)) continue;
+        if (sl == vsu::ClothSlot::MidLower || sl == vsu::ClothSlot::UnderLower) restoringLower = true;
+        if (sl == vsu::ClothSlot::OuterUpper || sl == vsu::ClothSlot::MidUpper || sl == vsu::ClothSlot::UnderUpper) restoringUpper = true;
+    }
+    if (restoringLower || restoringUpper) {
+        auto wasAddedByUs = [&](uint32_t cat) -> bool {
+            return std::find(saved.addedAnatomyCats.begin(), saved.addedAnatomyCats.end(), cat) != saved.addedAnatomyCats.end();
+        };
+        std::vector<uint32_t> anatStrip;
+        if (restoringLower) {
+            if (!saved.isFemale || wasAddedByUs(kCatMaleGenitals)) anatStrip.push_back(kCatMaleGenitals);
+            if (wasAddedByUs(kCatFemaleGenitals)) anatStrip.push_back(kCatFemaleGenitals);
+        }
+        if (restoringUpper && saved.isFemale) {
+            if (wasAddedByUs(kCatFemaleNipples)) anatStrip.push_back(kCatFemaleNipples);
+            if (wasAddedByUs(kCatAreolaA))       anatStrip.push_back(kCatAreolaA);
+            if (wasAddedByUs(kCatAreolaB))       anatStrip.push_back(kCatAreolaB);
+        }
+        if (!anatStrip.empty()) {
+            uint64_t cped = 0, meta = 0;
+            if (getObjects(ped, &cped, &meta)) {
+                const Slice sl{anatStrip.data(), static_cast<uint32_t>(anatStrip.size()), 0};
+                if (guardedRemove(cped, &sl)) {
+                    for (uint32_t c : anatStrip) {
+                        saved.addedAnatomyCats.erase(
+                            std::remove(saved.addedAnatomyCats.begin(), saved.addedAnatomyCats.end(), c),
+                            saved.addedAnatomyCats.end());
+                    }
+                }
+                waitPedReadyToRender(ped, 500);
+            }
+        }
+    }
+
+    // Strip requested categories (using Kind-3 batch removal on composed outfits so MetaPed
+    // rebuilds from anatomy/expressions never immediately re-equip the stripped garments)
+    int changed = 0;
+    bool usedKind3Strip = false;
+    if (!catsToRemove.empty()) {
+        for (const auto& sp : newlyRemoved) {
+            bool exists = false;
+            for (const auto& prev : remainingSaved) {
+                if (prev.item == sp.item && prev.cat == sp.cat) { exists = true; break; }
+            }
+            if (!exists) remainingSaved.push_back(sp);
+        }
+        changed += stripCategoriesFromPed(ped, catsToRemove, newlyRemoved, &usedKind3Strip);
+    }
+
+    // Restore requested saved items (inner before outer, skip player socks when restoring footwear together)
+    int restoredVerified = 0;
+    int restoreMissing   = 0;
+    if (!toRestore.empty() && nat::doesEntityExist(ped)) {
+        if (changed > 0) waitPedReadyToRender(ped, 600);
+        auto layerPriority = [&](uint32_t cat) -> int {
+            if (inList(kSocksCats, std::size(kSocksCats), cat)) return 0;
+            if (inList(kUnderLowerCats, std::size(kUnderLowerCats), cat) ||
+                inList(kUnderUpperCats, std::size(kUnderUpperCats), cat)) return 1;
+            if (inList(kSkinBackedLowerCats, std::size(kSkinBackedLowerCats), cat) ||
+                inList(kSkinBackedUpperCats, std::size(kSkinBackedUpperCats), cat) ||
+                inList(kSkinBackedFullCats, std::size(kSkinBackedFullCats), cat)) return 2;
+            if (inList(kMidLowerCats, std::size(kMidLowerCats), cat) ||
+                inList(kMidUpperCats, std::size(kMidUpperCats), cat)) return 3;
+            if (inList(kShoesCats, std::size(kShoesCats), cat)) return 4;
+            if (inList(kOuterUpperCats, std::size(kOuterUpperCats), cat)) return 5;
+            if (inList(kBodyGearCats, std::size(kBodyGearCats), cat)) return 6;
+            return 7;
+        };
+        std::stable_sort(toRestore.begin(), toRestore.end(),
+                         [&](const SavedPieceKey& a, const SavedPieceKey& b) {
+                             return layerPriority(a.cat) < layerPriority(b.cat);
+                         });
+        bool restoringFootwear = false;
+        for (const auto& sp : toRestore) {
+            if (inList(kShoesCats, std::size(kShoesCats), sp.cat)) { restoringFootwear = true; break; }
+        }
+        const bool skipPlayerSocks = restoringFootwear && isPlayer && !saved.isFemale;
+        const uint32_t g = (saved.keyGender == 1u) ? 1u : 0u;
+
+        // On Kind-3 composed outfit peds, restore requested slots via batched Kind-3 add first
+        tryKind3BatchRestore(ped, toRestore, skipPlayerSocks, g, saved.observedPacks, 1500ULL);
+
+        std::vector<SavedPieceKey> failedPass;
+        for (const auto& sp : toRestore) {
+            if (!nat::doesEntityExist(ped) || !sp.item) continue;
+            if (skipPlayerSocks && inList(kSocksCats, std::size(kSocksCats), sp.cat)) continue;
+            if (equipSavedPieceVerified(ped, sp, g, saved.observedPacks)) {
+                ++changed;
+            } else {
+                failedPass.push_back(sp);
+            }
+        }
+        if (!failedPass.empty() && nat::doesEntityExist(ped)) {
+            WAIT(150);
+            waitPedReadyToRender(ped, 800);
+            tryKind3BatchRestore(ped, failedPass, skipPlayerSocks, g, saved.observedPacks, 1000ULL);
+            for (const auto& sp : failedPass) {
+                if (!nat::doesEntityExist(ped)) break;
+                if (equipSavedPieceVerified(ped, sp, g, saved.observedPacks)) {
+                    ++changed;
+                }
+            }
+        }
+
+        // Verify live worn state so any piece that failed to equip is NEVER silently lost from saved.removedItems
+        std::vector<WornItem> postWorn;
+        const bool havePostWorn = nat::doesEntityExist(ped) && readWorn(ped, postWorn);
+        for (const auto& sp : toRestore) {
+            if (!sp.item) continue;
+            if (skipPlayerSocks && inList(kSocksCats, std::size(kSocksCats), sp.cat)) continue;
+            if (havePostWorn && isItemWorn(postWorn, sp.item)) {
+                ++restoredVerified;
+            } else {
+                ++restoreMissing;
+                remainingSaved.push_back(sp);
+                char missBuf[256];
+                std::snprintf(missBuf, sizeof(missBuf),
+                              "[OStimGTA] SlotMask restore MISS: ped=%016llX item=0x%08X cat=0x%08X pack=0x%08X hasKey=%d",
+                              static_cast<unsigned long long>(ped.a),
+                              sp.item, sp.cat,
+                              sp.keyLo ? static_cast<uint32_t>(sp.keyLo >> 32) : 0u,
+                              sp.hasKey ? 1 : 0);
+                logLine(missBuf);
+            }
+        }
+    }
+
+    if (hasExistingSaved || !remainingSaved.empty()) {
+        saved.removedItems = std::move(remainingSaved);
+    }
+
+    // Re-evaluate anatomy based on what is actually exposed now
+    if (applyAnatomy && bodySafe && nat::doesEntityExist(ped)) {
+        waitPedReadyToRender(ped, 600);
+        std::vector<WornItem> afterWorn;
+        if (nat::doesEntityExist(ped) && readWorn(ped, afterWorn)) {
+            bool upperCovered = false;
+            bool lowerCovered = false;
+            for (const auto& w : afterWorn) {
+                if (inList(kTorsoCats, std::size(kTorsoCats), w.cat)) upperCovered = true;
+                if (inList(kLowerCats, std::size(kLowerCats), w.cat)) lowerCovered = true;
+            }
+            const bool needUpper = saved.isFemale && !upperCovered &&
+                (!hasCategory(afterWorn, kCatFemaleNipples) || !hasCategory(afterWorn, kCatAreolaA) || !hasCategory(afterWorn, kCatAreolaB));
+            const bool needLower = !lowerCovered &&
+                (saved.isFemale ? !hasCategory(afterWorn, kCatFemaleGenitals) : !hasCategory(afterWorn, kCatMaleGenitals));
+            if (needUpper || needLower) {
+                applyMatchedAnatomy(ped, saved.isFemale, isProtag, needUpper, needLower,
+                                    saved.keyGender, saved.addedAnatomyCats, femApp, maleApp);
+            }
+        }
+    }
+
+    if (changed > 0 && saved.hasSavedExprs && !saved.savedExprs.empty() && nat::doesEntityExist(ped)) {
+        waitPedReadyToRender(ped, 500);
+        if (nat::doesEntityExist(ped)) {
+            applySavedExprs(ped, saved.savedExprs, /*resetFat=*/false, /*onlyIfChanged=*/true);
+        }
+    }
+
+    // Clean up map entry if everything was restored cleanly (e.g. "Fully Dressed" preset)
+    if (saved.removedItems.empty() && saved.addedAnatomyCats.empty()) {
+        g_savedWardrobes.erase(mapKey);
+    }
+
+    metaped_detail::g_lowerUndressCache.erase(metaped_detail::pedLiftKey(ped));
+    {
+        char logBuf[256];
+        std::snprintf(logBuf, sizeof(logBuf),
+                      "[OStimGTA] SlotMask undress: ped=%016llX mask=0x%03X stripped=%zu restored=%d/%zu miss=%d changed=%d",
+                      static_cast<unsigned long long>(ped.a),
+                      static_cast<unsigned>(targetStripMask),
+                      catsToRemove.size(),
+                      restoredVerified,
+                      toRestore.size(),
+                      restoreMissing,
+                      changed);
+        logLine(logBuf);
+    }
+    return changed;
+}
+
+// Toggles a single clothing slot type (`slot`) on `ped` independently of VSU stage.
+inline int setPedClothSlotStripped(Ped ped, vsu::ClothSlot slot, bool strip, bool applyAnatomy = true,
+                                   const FemaleAppearance* femApp = nullptr,
+                                   const MaleAppearance* maleApp = nullptr) {
+    uint16_t wornMask = 0, strippedMask = 0;
+    queryPedSlotMasks(ped, wornMask, strippedMask);
+    const uint16_t bit = vsu::slotBit(slot);
+    const uint16_t targetMask = strip ? static_cast<uint16_t>(strippedMask | bit)
+                                      : static_cast<uint16_t>(strippedMask & ~bit);
+    return applyPedUndressMask(ped, targetMask, applyAnatomy, femApp, maleApp);
+}
+
+// Active-scene undress enforcement watcher: periodically verifies that stripped scene actors
+// have not been re-dressed by Chapter 2 story scripts, MetaPed rebuilds, or external mods
+// (e.g. vi_body.dll / Kerosene wear-look). Runs strictly during active scenes so player
+// wardrobe/shop interactions outside scenes are never interfered with.
+inline void tickUndressEnforcement(bool sceneActive) {
+    using namespace metaped_detail;
+    if (!sceneActive || g_savedWardrobes.empty() || g_initState <= 0) return;
+
+    const ULONGLONG now = GetTickCount64();
+    static ULONGLONG s_lastScanMs = 0;
+    if ((now - s_lastScanMs) < 250ULL) return;
+    s_lastScanMs = now;
+
+    std::vector<PedMapKey> keys;
+    keys.reserve(g_savedWardrobes.size());
+    for (const auto& kv : g_savedWardrobes) {
+        if (kv.second.enforceActive) keys.push_back(kv.first);
+    }
+
+    constexpr int kMaxConsecutiveAttempts = 3;
+    for (const PedMapKey& mk : keys) {
+        auto it = g_savedWardrobes.find(mk);
+        if (it == g_savedWardrobes.end() || !it->second.enforceActive) continue;
+        SavedWardrobe& sw = it->second;
+        if (sw.enforceTugOfWar) {
+            sw.enforceActive = false;
+            continue;
+        }
+
+        const ULONGLONG intervalMs = (sw.enforceAttempts >= 2) ? 1500ULL : 900ULL;
+        if ((now - sw.lastEnforceMs) < intervalMs) continue;
+
+        const Ped ped{mk.a, mk.b};
+        if (!nat::doesEntityExist(ped)) continue;
+
+        std::vector<WornItem> worn;
+        if (!readWorn(ped, worn) || worn.empty()) continue;
+
+        const bool isProtag = isProtagonistPed(ped);
+        const bool isFemale = !nat::isPedMale(ped);
+        const bool skinBody = hasSkinBody(worn);
+        const bool bodySafe = isProtag || hasBodyLayers(worn);
+
+        int reappeared = 0;
+        if (sw.enforceVsu) {
+            const vsu::StageCategoryFlags fl = vsu::computeStageFlags(sw.enforceVsuStage, sw.enforceBottomOnly);
+            bool hasUnderUpper = false;
+            bool hasUnderLower = false;
+            for (const auto& x : worn) {
+                if (inList(kUnderUpperCats, std::size(kUnderUpperCats), x.cat)) hasUnderUpper = true;
+                if (inList(kUnderLowerCats, std::size(kUnderLowerCats), x.cat)) hasUnderLower = true;
+            }
+            static constexpr uint32_t kOnePieceCats[] = {
+                0xE067789Fu, 0xF6DA9DB6u, 0x98647411u,
+                0x596DBAB8u, 0x9C8E8332u, 0xA5314752u,
+                0xF6D4976Du, 0xF9DC7A39u, 0xC97D976Au,
+            };
+            const bool allowUpperMid = fl.stripMidUpper && (!isFemale || fl.stripUnderUpper || hasUnderUpper);
+            const bool allowLowerMid = fl.stripMidLower && (fl.stripUnderLower || hasUnderLower);
+            for (const auto& x : worn) {
+                if (fl.stripHeadgear && inList(kHeadgearCats, std::size(kHeadgearCats), x.cat)) { ++reappeared; continue; }
+                if (fl.stripHands && inList(kHandsCats, std::size(kHandsCats), x.cat)) { ++reappeared; continue; }
+                if (fl.stripBodyGear && inList(kBodyGearCats, std::size(kBodyGearCats), x.cat)) { ++reappeared; continue; }
+                if (fl.stripShoes && inList(kShoesCats, std::size(kShoesCats), x.cat)) { ++reappeared; continue; }
+                if (fl.stripSocks && inList(kSocksCats, std::size(kSocksCats), x.cat)) { ++reappeared; continue; }
+                if (bodySafe) {
+                    if (fl.stripOuterUpper && inList(kOuterUpperCats, std::size(kOuterUpperCats), x.cat)) { ++reappeared; continue; }
+                    if (allowUpperMid && inList(kMidUpperCats, std::size(kMidUpperCats), x.cat) &&
+                        (!inList(kOnePieceCats, std::size(kOnePieceCats), x.cat) || fl.stripUnderLower || hasUnderLower)) { ++reappeared; continue; }
+                    if (fl.stripUnderUpper && inList(kUnderUpperCats, std::size(kUnderUpperCats), x.cat)) { ++reappeared; continue; }
+                    if (allowLowerMid && inList(kMidLowerCats, std::size(kMidLowerCats), x.cat)) { ++reappeared; continue; }
+                    if (fl.stripUnderLower && inList(kUnderLowerCats, std::size(kUnderLowerCats), x.cat)) { ++reappeared; continue; }
+                }
+                if (skinBody) {
+                    if ((fl.stripUnderUpper || fl.stripUnderLower) && inList(kSkinBackedFullCats, std::size(kSkinBackedFullCats), x.cat)) { ++reappeared; continue; }
+                    if (fl.stripUnderUpper && inList(kSkinBackedUpperCats, std::size(kSkinBackedUpperCats), x.cat)) { ++reappeared; continue; }
+                    if (fl.stripUnderLower && inList(kSkinBackedLowerCats, std::size(kSkinBackedLowerCats), x.cat)) { ++reappeared; continue; }
+                }
+            }
+        } else {
+            const uint32_t mask = sw.enforceSlotMask;
+            const bool full     = sw.enforceFullStrip;
+            const bool stripHead  = (mask & (skyrimSlotBit(30) | skyrimSlotBit(31))) != 0;
+            const bool stripTorso = full || ((mask & (skyrimSlotBit(32) | skyrimSlotBit(56))) != 0);
+            const bool stripLower = full || ((mask & (skyrimSlotBit(32) | skyrimSlotBit(52) |
+                                                      skyrimSlotBit(53) | skyrimSlotBit(54))) != 0);
+            const bool stripHands = full || ((mask & (skyrimSlotBit(33) | skyrimSlotBit(34))) != 0);
+            const bool stripFeet  = full || ((mask & (skyrimSlotBit(37) | skyrimSlotBit(38))) != 0);
+            for (const auto& x : worn) {
+                if (stripHead && inList(kHeadgearCats, std::size(kHeadgearCats), x.cat)) { ++reappeared; continue; }
+                if (stripHands && inList(kHandsCats, std::size(kHandsCats), x.cat)) { ++reappeared; continue; }
+                if ((full || stripLower) && inList(kBodyGearCats, std::size(kBodyGearCats), x.cat)) { ++reappeared; continue; }
+                if (stripFeet && inList(kFeetCats, std::size(kFeetCats), x.cat)) { ++reappeared; continue; }
+                if (bodySafe) {
+                    if (stripTorso && inList(kTorsoCats, std::size(kTorsoCats), x.cat)) { ++reappeared; continue; }
+                    if (stripLower && inList(kLowerCats, std::size(kLowerCats), x.cat)) { ++reappeared; continue; }
+                }
+                if (skinBody) {
+                    if ((stripTorso || stripLower) && inList(kSkinBackedFullCats, std::size(kSkinBackedFullCats), x.cat)) { ++reappeared; continue; }
+                    if (stripTorso && inList(kSkinBackedUpperCats, std::size(kSkinBackedUpperCats), x.cat)) { ++reappeared; continue; }
+                    if (stripLower && inList(kSkinBackedLowerCats, std::size(kSkinBackedLowerCats), x.cat)) { ++reappeared; continue; }
+                }
+            }
+        }
+
+        sw.lastEnforceMs = now;
+        if (reappeared == 0) {
+            sw.enforceAttempts = 0;
+            continue;
+        }
+
+        if (sw.enforceAttempts >= kMaxConsecutiveAttempts) {
+            sw.enforceTugOfWar = true;
+            sw.enforceActive   = false;
+            char logBuf[256];
+            std::snprintf(logBuf, sizeof(logBuf),
+                          "[OStimGTA] Undress enforce: persistent re-equip loop detected on ped=%016llX:%016llX (reappeared=%d kind3=%d) — pausing enforcement for this scene",
+                          static_cast<unsigned long long>(ped.a),
+                          static_cast<unsigned long long>(ped.b),
+                          reappeared,
+                          hasKind3Layer(ped) ? 1 : 0);
+            logLine(logBuf);
+            continue;
+        }
+
+        ++sw.enforceAttempts;
+        const bool isVsu      = sw.enforceVsu;
+        const auto vsuStage   = sw.enforceVsuStage;
+        const bool bottomOnly = sw.enforceBottomOnly;
+        const uint32_t mask   = sw.enforceSlotMask;
+        const bool full       = sw.enforceFullStrip;
+        const bool wantAnat   = sw.enforceAnatomy;
+        const FemaleAppearance femApp  = sw.enforceFemApp;
+        const MaleAppearance   maleApp = sw.enforceMaleApp;
+        const int attemptNum  = sw.enforceAttempts;
+
+        {
+            char logBuf[256];
+            std::snprintf(logBuf, sizeof(logBuf),
+                          "[OStimGTA] Undress enforce: ped=%016llX reappeared=%d kind3=%d attempt=%d/%d — re-stripping",
+                          static_cast<unsigned long long>(ped.a),
+                          reappeared,
+                          hasKind3Layer(ped) ? 1 : 0,
+                          attemptNum,
+                          kMaxConsecutiveAttempts);
+            logLine(logBuf);
+        }
+
+        if (isVsu) {
+            undressPedVsuStage(ped, vsuStage, bottomOnly, wantAnat, &femApp, &maleApp, /*isEnforcePass=*/true);
+        } else {
+            undressPed(ped, mask, full, wantAnat, &femApp, &maleApp, /*isEnforcePass=*/true);
+        }
+    }
 }
 
 // Returns true if `ped` currently has a tracked wardrobe / anatomy record.
@@ -2906,14 +3962,39 @@ inline int redressPed(Ped ped) {
     // Wait for any in-flight RAGE MetaPed composite build before mutating
     const bool readyBefore = waitPedReadyToRender(ped, 800);
     if (!nat::doesEntityExist(ped)) return 0;
+    metaped_detail::g_lowerUndressCache.erase(metaped_detail::pedLiftKey(ped));
 
-    // Remove anatomy pieces that we added so they don't clip through tight restored garments
+    // Remove anatomy pieces that OStimGTA itself added (saved.addedAnatomyCats), plus male
+    // genitals when restoring lower garments so an equipped penis never clips through shorts/pants.
+    // NEVER strip pre-existing female nipples/areolas/genitals that were already on the ped before
+    // OStimGTA undressed them (e.g. Lucia's vanilla MetaPed / BodyDetails anatomy), otherwise
+    // nipple meshes and textures vanish until the player reloads the outfit in a car.
+    bool restoringLower = false;
+    for (const auto& sp : saved.removedItems) {
+        if (inList(kMidLowerCats, std::size(kMidLowerCats), sp.cat) ||
+            inList(kUnderLowerCats, std::size(kUnderLowerCats), sp.cat) ||
+            inList(kSkinBackedLowerCats, std::size(kSkinBackedLowerCats), sp.cat) ||
+            inList(kSkinBackedFullCats, std::size(kSkinBackedFullCats), sp.cat)) {
+            restoringLower = true;
+            break;
+        }
+    }
+    std::vector<uint32_t> anatToRemove = saved.addedAnatomyCats;
+    auto pushUniqueAnat = [&](uint32_t c) {
+        if (std::find(anatToRemove.begin(), anatToRemove.end(), c) == anatToRemove.end()) {
+            anatToRemove.push_back(c);
+        }
+    };
+    if (restoringLower && !saved.isFemale) {
+        pushUniqueAnat(kCatMaleGenitals);
+    }
+
     bool removedAnatomy = false;
-    if (!saved.addedAnatomyCats.empty() && g_canRemove) {
+    if (!anatToRemove.empty() && g_canRemove) {
         uint64_t cped = 0, meta = 0;
         if (getObjects(ped, &cped, &meta)) {
-            const Slice sl{saved.addedAnatomyCats.data(),
-                           static_cast<uint32_t>(saved.addedAnatomyCats.size()), 0};
+            const Slice sl{anatToRemove.data(),
+                           static_cast<uint32_t>(anatToRemove.size()), 0};
             removedAnatomy = guardedRemove(cped, &sl);
         }
     }
@@ -2923,29 +4004,148 @@ inline int redressPed(Ped ped) {
         readyMid = waitPedReadyToRender(ped, 600) ? 1 : 0;
     }
 
+    // Restore inner layers before outer layers (especially socks before shoes/boots).
+    // On player ped (Jason), slip-on footwear originally hides his socks; re-equipping socks via
+    // wearMetaPedPiece exposes tall white crew socks over his bare ankles, so skip socks when
+    // restoring shoes/boots on the player.
+    bool restoringFootwear = false;
+    for (const auto& sp : saved.removedItems) {
+        if (inList(kShoesCats, std::size(kShoesCats), sp.cat)) {
+            restoringFootwear = true;
+            break;
+        }
+    }
+    const bool skipPlayerSocks = restoringFootwear && nat::isPedAPlayer(ped) && !saved.isFemale;
+    auto layerPriority = [&](uint32_t cat) -> int {
+        if (inList(kSocksCats, std::size(kSocksCats), cat)) return 0;
+        if (inList(kUnderLowerCats, std::size(kUnderLowerCats), cat) ||
+            inList(kUnderUpperCats, std::size(kUnderUpperCats), cat)) return 1;
+        if (inList(kSkinBackedLowerCats, std::size(kSkinBackedLowerCats), cat) ||
+            inList(kSkinBackedUpperCats, std::size(kSkinBackedUpperCats), cat) ||
+            inList(kSkinBackedFullCats, std::size(kSkinBackedFullCats), cat)) return 2;
+        if (inList(kMidLowerCats, std::size(kMidLowerCats), cat) ||
+            inList(kMidUpperCats, std::size(kMidUpperCats), cat)) return 3;
+        if (inList(kShoesCats, std::size(kShoesCats), cat)) return 4;  // shoes/boots AFTER socks
+        if (inList(kOuterUpperCats, std::size(kOuterUpperCats), cat)) return 5;
+        if (inList(kBodyGearCats, std::size(kBodyGearCats), cat)) return 6;
+        return 7;
+    };
+    std::stable_sort(saved.removedItems.begin(), saved.removedItems.end(),
+                     [&](const SavedPieceKey& a, const SavedPieceKey& b) {
+                         return layerPriority(a.cat) < layerPriority(b.cat);
+                     });
+
     int restored = 0;
     const uint32_t g = (saved.keyGender == 1u) ? 1u : 0u;
+
+    // On Kind-3 composed outfit peds (e.g. Lucia/Jason story/wardrobe outfits), restore all saved
+    // garments in a single batched Kind-3 clothing request first, waiting up to 1500ms for completion.
+    const bool usedKind3Redress =
+        tryKind3BatchRestore(ped, saved.removedItems, skipPlayerSocks, g, saved.observedPacks, 1500ULL);
+
+    // Verified per-piece restore for any piece not yet confirmed worn after the Kind-3 batch
+    // (waits for composite readiness and confirms via readWorn() so back-to-back pieces never drop).
+    std::vector<SavedPieceKey> failedFirstPass;
     for (const auto& sp : saved.removedItems) {
         if (!nat::doesEntityExist(ped)) break;
         if (!sp.item) continue;
-
-        bool ok = false;
-        if (sp.hasKey && sp.keyLo && sp.keyHi) {
-            ok = equipRawPieceKey(ped, sp.keyLo, sp.keyHi, sp.item);
+        if (skipPlayerSocks && inList(kSocksCats, std::size(kSocksCats), sp.cat)) continue;
+        if (!equipSavedPieceVerified(ped, sp, g, saved.observedPacks)) {
+            failedFirstPass.push_back(sp);
         }
-        if (!ok) {
-            const uint32_t savedPack = sp.keyLo ? static_cast<uint32_t>(sp.keyLo >> 32) : kBasePack;
-            PieceKey pk{};
-            if (ensurePieceReady(DONOR_NONE, sp.item, savedPack, pk, g)) {
-                ok = nat::wearMetaPedPiece(ped, pk.lo, pk.hi, true);
+    }
+
+    // Recovery pass if any piece missed pass 1
+    if (!failedFirstPass.empty() && nat::doesEntityExist(ped)) {
+        WAIT(150);
+        waitPedReadyToRender(ped, 800);
+        tryKind3BatchRestore(ped, failedFirstPass, skipPlayerSocks, g, saved.observedPacks, 1000ULL);
+        for (const auto& sp : failedFirstPass) {
+            if (!nat::doesEntityExist(ped)) break;
+            equipSavedPieceVerified(ped, sp, g, saved.observedPacks);
+        }
+    }
+
+    // Final live readWorn verification: count ONLY items truly worn on the ped, and re-insert
+    // any still-missing items back into g_savedWardrobes so a retry or scene end can recover them.
+    std::vector<WornItem> finalWorn;
+    const bool haveFinalWorn = nat::doesEntityExist(ped) && readWorn(ped, finalWorn);
+    size_t expectedCount = 0;
+    std::vector<SavedPieceKey> stillMissing;
+    for (const auto& sp : saved.removedItems) {
+        if (!sp.item) continue;
+        if (skipPlayerSocks && inList(kSocksCats, std::size(kSocksCats), sp.cat)) continue;
+        ++expectedCount;
+        if (haveFinalWorn && isItemWorn(finalWorn, sp.item)) {
+            ++restored;
+        } else {
+            stillMissing.push_back(sp);
+        }
+    }
+
+    // One last clean recovery pass if finalWorn still missed any item
+    if (!stillMissing.empty() && nat::doesEntityExist(ped)) {
+        WAIT(200);
+        waitPedReadyToRender(ped, 800);
+        tryKind3BatchRestore(ped, stillMissing, skipPlayerSocks, g, saved.observedPacks, 1200ULL);
+        for (const auto& sp : stillMissing) {
+            if (!nat::doesEntityExist(ped)) break;
+            equipSavedPieceVerified(ped, sp, g, saved.observedPacks);
+        }
+        if (nat::doesEntityExist(ped) && readWorn(ped, finalWorn)) {
+            restored = 0;
+            stillMissing.clear();
+            for (const auto& sp : saved.removedItems) {
+                if (!sp.item) continue;
+                if (skipPlayerSocks && inList(kSocksCats, std::size(kSocksCats), sp.cat)) continue;
+                if (isItemWorn(finalWorn, sp.item)) ++restored;
+                else stillMissing.push_back(sp);
             }
-            if (!ok && savedPack != kBasePack) {
-                if (ensurePieceReady(DONOR_NONE, sp.item, kBasePack, pk, g)) {
-                    ok = nat::wearMetaPedPiece(ped, pk.lo, pk.hi, true);
+        }
+    }
+
+    if (!stillMissing.empty() && nat::doesEntityExist(ped)) {
+        for (const auto& sp : stillMissing) {
+            char missBuf[256];
+            std::snprintf(missBuf, sizeof(missBuf),
+                          "[OStimGTA] MetaPed redress MISS: ped=%016llX item=0x%08X cat=0x%08X pack=0x%08X hasKey=%d",
+                          static_cast<unsigned long long>(ped.a),
+                          sp.item, sp.cat,
+                          sp.keyLo ? static_cast<uint32_t>(sp.keyLo >> 32) : 0u,
+                          sp.hasKey ? 1 : 0);
+            logLine(missBuf);
+        }
+        SavedWardrobe retrySaved{};
+        retrySaved.keyGender     = saved.keyGender;
+        retrySaved.isFemale      = saved.isFemale;
+        retrySaved.removedItems  = std::move(stillMissing);
+        retrySaved.observedPacks = std::move(saved.observedPacks);
+        retrySaved.hasSavedExprs = saved.hasSavedExprs;
+        retrySaved.savedExprs    = saved.savedExprs;
+        retrySaved.enforceActive = false;
+        g_savedWardrobes[mapKey] = std::move(retrySaved);
+    }
+
+    if (skipPlayerSocks && g_canRemove && nat::doesEntityExist(ped)) {
+        // Ensure footwear restoration never leaves tall white crew socks visible on player ped
+        // (wait for composite to settle first, and only strip socks if footwear is actually worn).
+        waitPedReadyToRender(ped, 600);
+        uint64_t cped = 0, meta = 0;
+        if (nat::doesEntityExist(ped) && getObjects(ped, &cped, &meta)) {
+            std::vector<WornItem> postWorn;
+            if (readWorn(ped, postWorn)) {
+                bool footwearBack = false;
+                std::vector<uint32_t> sockCatsToStrip;
+                for (const auto& w : postWorn) {
+                    if (inList(kShoesCats, std::size(kShoesCats), w.cat)) footwearBack = true;
+                    if (inList(kSocksCats, std::size(kSocksCats), w.cat)) sockCatsToStrip.push_back(w.cat);
+                }
+                if (footwearBack && !sockCatsToStrip.empty()) {
+                    const Slice sl{sockCatsToStrip.data(), static_cast<uint32_t>(sockCatsToStrip.size()), 0};
+                    guardedRemove(cped, &sl);
                 }
             }
         }
-        if (ok) ++restored;
     }
 
     if ((removedAnatomy || restored > 0) && saved.hasSavedExprs && !saved.savedExprs.empty() &&
@@ -2959,13 +4159,16 @@ inline int redressPed(Ped ped) {
     {
         char logBuf[256];
         std::snprintf(logBuf, sizeof(logBuf),
-                      "[OStimGTA] MetaPed redress: ped=%016llX ready=%d/%d removedAnat=%zu restored=%d/%zu",
+                      "[OStimGTA] MetaPed redress: ped=%016llX:%016llX kind3=%d ready=%d/%d removedAnat=%zu restored=%d/%zu skipSocks=%d",
                       static_cast<unsigned long long>(ped.a),
+                      static_cast<unsigned long long>(ped.b),
+                      usedKind3Redress ? 1 : 0,
                       readyBefore ? 1 : 0,
                       readyMid,
-                      removedAnatomy ? saved.addedAnatomyCats.size() : 0u,
+                      removedAnatomy ? anatToRemove.size() : 0u,
                       restored,
-                      saved.removedItems.size());
+                      expectedCount,
+                      skipPlayerSocks ? 1 : 0);
         logLine(logBuf);
     }
 
@@ -3255,7 +4458,9 @@ inline bool spawnSavedCharacter1to1(const SavedCharacter& sc, Vector3 pos, float
         if (nat::doesEntityExist(outPed)) {
             cur.clear();
             readWorn(outPed, cur);
-            const uint32_t pedGender = (sc.keyGender == 1u) ? 1u : static_cast<uint32_t>(readBodyGender(outPed) == 1 ? 1 : 0);
+            // Always derive MetaPed DB slot (0 = human male & female, 1 = non-human) from the live spawned ped,
+            // never trusting a stale/corrupted sc.keyGender=1 from older saved_characters.ini files.
+            const uint32_t pedGender = (readBodyGender(outPed) == 1) ? 1u : 0u;
 
             for (const auto& sp : sc.pieces) {
                 if (!nat::doesEntityExist(outPed)) {
@@ -3316,9 +4521,7 @@ inline bool spawnSavedCharacter1to1(const SavedCharacter& sc, Vector3 pos, float
                 patchIntimateGate();
                 waitPedReadyToRender(outPed, 800);
                 if (nat::doesEntityExist(outPed)) {
-                    const uint32_t kg = (sc.keyGender == 1u)
-                        ? 1u
-                        : static_cast<uint32_t>(readBodyGender(outPed) == 1 ? 1 : 0);
+                    const uint32_t kg = (readBodyGender(outPed) == 1) ? 1u : 0u;
                     FemaleAppearance femClamped = sc.femaleApp;
                     femClamped.clamp();
                     MaleAppearance maleClamped = sc.maleApp;
@@ -3767,6 +4970,59 @@ inline void forgetSavedWardrobe(Ped ped) {
     metaped_detail::g_heldBodyMorphs.erase(lKey);
     metaped_detail::g_transientMorphOffsets.erase(lKey);
     metaped_detail::g_transientMorphBase.erase(lKey);
+    metaped_detail::g_lowerUndressCache.erase(lKey);
+}
+
+// Live MetaPed check (cached ~400 ms per ped) for whether the ped's lower body is currently
+// uncovered — catches actors undressed externally by other mods (e.g. BodyDetails / Kerosene /
+// wardrobe mods) even when OStimGTA's own Auto-Undress is off or hasn't run yet.
+inline bool isPedLowerUndressedCached(Ped ped) {
+    using namespace metaped_detail;
+    if (!ped.valid() || !nat::doesEntityExist(ped)) return false;
+
+    const uint64_t key = pedLiftKey(ped);
+    const ULONGLONG now = GetTickCount64();
+    if (auto it = g_lowerUndressCache.find(key); it != g_lowerUndressCache.end() && now < it->second.expireMs) {
+        return it->second.lowerUndressed;
+    }
+
+    if (g_initState <= 0) {
+        initMetaPed();
+        if (g_initState <= 0) {
+            g_lowerUndressCache[key] = LowerUndressCacheEntry{false, now + 500ULL};
+            return false;
+        }
+    }
+
+    std::vector<WornItem> cur;
+    if (!readWorn(ped, cur) || cur.empty()) {
+        g_lowerUndressCache[key] = LowerUndressCacheEntry{false, now + 400ULL};
+        return false;
+    }
+
+    const bool skinBody = hasSkinBody(cur);
+    const bool hasBodyOrPlayer = (ped == nat::playerPedId()) || hasBodyLayers(cur) || skinBody;
+    bool lowerCovered = false;
+    for (const auto& w : cur) {
+        if (inList(kLowerCats, std::size(kLowerCats), w.cat)) {
+            lowerCovered = true;
+            break;
+        }
+        if (skinBody && (inList(kSkinBackedFullCats, std::size(kSkinBackedFullCats), w.cat) ||
+                         inList(kSkinBackedLowerCats, std::size(kSkinBackedLowerCats), w.cat))) {
+            lowerCovered = true;
+            break;
+        }
+    }
+
+    const bool undressedNow = hasBodyOrPlayer && !lowerCovered;
+    g_lowerUndressCache[key] = LowerUndressCacheEntry{undressedNow, now + 400ULL};
+    return undressedNow;
+}
+
+inline void invalidateLowerUndressedCache(Ped ped) {
+    if (!ped.valid()) return;
+    metaped_detail::g_lowerUndressCache.erase(metaped_detail::pedLiftKey(ped));
 }
 
 // Lightweight periodic refresh of pinned donor kits when active (keeps anatomy assets resident).
@@ -3797,6 +5053,7 @@ inline void shutdownUndresser(bool processTerminating = false) {
         metaped_detail::g_savedWardrobes.clear();
         metaped_detail::g_transientMorphOffsets.clear();
         metaped_detail::g_transientMorphBase.clear();
+        metaped_detail::g_lowerUndressCache.clear();
     }
 }
 

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 
+#include "gamepad_input.h"
 #include "hook_stub.h"
 #include "natives.h"
 
@@ -223,7 +224,8 @@ public:
     }
 
     void tick(float dtSec, const Vector3& sceneCenter, bool allowLookInput, bool allowMoveInput,
-              bool allowArrowLook, bool allowQE = true, bool perFrameHookActive = false) {
+              bool allowArrowLook, bool allowQE = true, bool perFrameHookActive = false,
+              const gamepad::GamepadCamAxes* gpAxes = nullptr) {
         if (!active_) {
             learnRotationUnits();
             return;
@@ -361,6 +363,24 @@ public:
 
             if (keyDown(VK_SHIFT)) speedMult *= 3.0f;
             if (keyDown(VK_MENU))  speedMult *= 0.25f;
+        }
+
+        // ---- 2b. Gamepad analog sticks & triggers (FreeCam look/orbit, pan, vertical, FOV) ----
+        if (gpAxes && gpAxes->active) {
+            const float sens = std::clamp(gpAxes->sens, 0.25f, 3.0f);
+            if (allowLookInput) {
+                const float lookRate = 2.10f * sens * dt;
+                dYawRad   -= gpAxes->lookX * lookRate;
+                dPitchRad += gpAxes->lookY * lookRate;
+            }
+            if (allowMoveInput) {
+                fwdInput  += gpAxes->moveFwd;
+                sideInput += gpAxes->moveSide;
+                upInput   += gpAxes->moveUp;
+                if (std::fabs(gpAxes->fovRate) > 0.01f) {
+                    adjustFov(gpAxes->fovRate * 38.0f * dt);
+                }
+            }
         }
 
         // ---- 3. Integrate camera position & orientation ----
@@ -521,7 +541,8 @@ private:
             if (!w32u) w32u = LoadLibraryW(L"win32u.dll");
             return w32u ? reinterpret_cast<NtKeyFn>(GetProcAddress(w32u, "NtUserGetAsyncKeyState")) : nullptr;
         }();
-        const SHORT state = s_ntKey ? s_ntKey(vk) : GetAsyncKeyState(vk);
+        const int mappedVk = scancode::layoutVkFromUsVk(vk);
+        const SHORT state = s_ntKey ? s_ntKey(mappedVk) : GetAsyncKeyState(mappedVk);
         return (state & 0x8000) != 0;
     }
 

@@ -20,12 +20,23 @@ struct ActorAlign {
     float rotDeg        = 0.0f;  // degrees yaw offset
     float scale         = 1.0f;  // relative scale multiplier
     int   sosBendOffset = 0;     // male genital bend offset (-10..+9 effective)
+    float tiltFwdDeg    = 0.0f;  // degrees, whole-body lean towards +Y, about the hips
+    float tiltSideDeg   = 0.0f;  // degrees, whole-body lean towards +X, about the hips
+
+    bool sameAs(const ActorAlign& o) const {
+        return std::fabs(x - o.x) < 1e-4f && std::fabs(y - o.y) < 1e-4f && std::fabs(z - o.z) < 1e-4f &&
+               std::fabs(rotDeg - o.rotDeg) < 1e-3f && std::fabs(scale - o.scale) < 1e-4f &&
+               std::fabs(tiltFwdDeg - o.tiltFwdDeg) < 1e-3f && std::fabs(tiltSideDeg - o.tiltSideDeg) < 1e-3f &&
+               sosBendOffset == o.sosBendOffset;
+    }
 
     bool isDefault() const {
         return std::fabs(x) < 1e-4f &&
                std::fabs(y) < 1e-4f &&
                std::fabs(z) < 1e-4f &&
                std::fabs(rotDeg) < 1e-3f &&
+               std::fabs(tiltFwdDeg) < 1e-3f &&
+               std::fabs(tiltSideDeg) < 1e-3f &&
                std::fabs(scale - 1.0f) < 1e-4f &&
                sosBendOffset == 0;
     }
@@ -73,6 +84,8 @@ public:
                     a.rotDeg        = slotKv.second["rotDeg"].asFloat(0.0f);
                     a.scale         = std::clamp(slotKv.second["scale"].asFloat(1.0f), 0.5f, 1.5f);
                     a.sosBendOffset = std::clamp(slotKv.second["sosBend"].asInt(0), -19, 19);
+                    a.tiltFwdDeg    = std::clamp(slotKv.second["tiltFwd"].asFloat(0.0f), -90.0f, 90.0f);
+                    a.tiltSideDeg   = std::clamp(slotKv.second["tiltSide"].asFloat(0.0f), -90.0f, 90.0f);
                     if (!a.isDefault()) {
                         entries_[combo][scene][slot] = a;
                     }
@@ -104,6 +117,8 @@ public:
                         av["rotDeg"]  = a.rotDeg;
                         av["scale"]   = a.scale;
                         av["sosBend"] = a.sosBendOffset;
+                        av["tiltFwd"]  = a.tiltFwdDeg;
+                        av["tiltSide"] = a.tiltSideDeg;
                         slotObj[std::to_string(slotKv.first)] = std::move(av);
                     }
                     if (!slotObj.empty()) {
@@ -145,6 +160,8 @@ public:
             ActorAlign clamped = a;
             clamped.scale         = std::clamp(clamped.scale, 0.5f, 1.5f);
             clamped.sosBendOffset = std::clamp(clamped.sosBendOffset, -19, 19);
+            clamped.tiltFwdDeg    = std::clamp(clamped.tiltFwdDeg, -90.0f, 90.0f);
+            clamped.tiltSideDeg   = std::clamp(clamped.tiltSideDeg, -90.0f, 90.0f);
             entries_[combo][sc][slot] = clamped;
         }
         dirty_ = true;

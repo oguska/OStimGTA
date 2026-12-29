@@ -3,9 +3,10 @@
 Inspect and verify OStimNG Havok .hkx animations, DDS icons, and WAV sounds.
 
 Supports:
-  - 64-bit Havok Packfile v8 (hk_2010.2.0-r1) binary .hkx files
+  - 64-bit & 32-bit Havok Packfile v8 (hk_2010.2.0-r1) binary .hkx files (Skyrim SE & LE)
   - Havok Tagfile v1 XML .hkx files (e.g. OStim2PCowgirlIdleMF_0/1.hkx)
   - Full hkaSplineCompressedAnimation block/track decoding & byte-exact verification
+  - Full hkaInterleavedUncompressedAnimation (m_type == 1) transform array parsing
   - Annotation extraction (trackNames & timed events)
   - DDS icon & WAV sound asset inspection
 """
@@ -335,6 +336,7 @@ class HKXAnimationInfo:
     block_offsets: List[int] = field(default_factory=list)
     float_block_offsets: List[int] = field(default_factory=list)
     spline_data: bytes = b""
+    interleaved_transforms: bytes = b""
     original_skeleton_name: str = ""
     track_to_bone_indices: List[int] = field(default_factory=list)
     float_track_to_slot_indices: List[int] = field(default_factory=list)
@@ -357,7 +359,16 @@ def _read_cstr(data: bytes, abs_off: int) -> str:
 
 def parse_hkx_binary(path: str, data: bytes) -> HKXAnimationInfo:
     m0, m1, utag, fver = struct.unpack_from("<IIii", data, 0)
+    if fver != 8:
+        raise ValueError(f"Unsupported Havok packfile version {fver} in {path} (expected 8)")
     layout = tuple(data[0x10:0x14])
+    ptr_size = layout[0]
+    if ptr_size not in (4, 8):
+        raise ValueError(f"Unsupported Havok pointer size {ptr_size} in {path} (expected 4 or 8)")
+    if layout[1] != 1:
+        raise ValueError(f"Unsupported Havok endianness {layout[1]} in {path} (expected little-endian 1)")
+    is_64 = (ptr_size == 8)
+
     n_sec, c_sec, c_off, cn_sec, cn_off = struct.unpack_from("<5i", data, 0x14)
     cver = data[0x28:0x38].split(b"\x00", 1)[0].decode("ascii", errors="replace")
 
@@ -370,8 +381,9 @@ def parse_hkx_binary(path: str, data: bytes) -> HKXAnimationInfo:
         pos += 48
 
     # Parse __classnames__
-    cn_start = secs[0][1][0]
-    cn_end = cn_start + secs[0][1][1]
+    cn_sec_entry = next((s for s in secs if s[0] == "__classnames__"), secs[0])
+    cn_start = cn_sec_entry[1][0]
+    cn_end = cn_start + cn_sec_entry[1][1]
     cn_map: Dict[int, str] = {}
     p = cn_start
     while p < cn_end:
@@ -384,7 +396,8 @@ def parse_hkx_binary(path: str, data: bytes) -> HKXAnimationInfo:
         cn_map[s0 - cn_start] = data[s0:s1].decode("ascii", errors="replace")
         p = s1 + 1
 
-    d_start, d_lfix, d_gfix, d_vfix, d_exp, d_imp, d_end = secs[2][1]
+    data_sec_entry = next((s for s in secs if s[0] == "__data__"), secs[2])
+    d_start, d_lfix, d_gfix, d_vfix, d_exp, d_imp, d_end = data_sec_entry[1]
     lfix: Dict[int, int] = {}
     for lp in range(d_start + d_lfix, d_start + d_gfix - 7, 8):
         src, dst = struct.unpack_from("<2I", data, lp)
@@ -408,7 +421,7 @@ def parse_hkx_binary(path: str, data: bytes) -> HKXAnimationInfo:
 
     info = HKXAnimationInfo(
         path=path,
-        format_type="packfile_v8",
+        format_type="packfile_v8" if is_64 else "packfile_v8_32",
         magic=f"{m0:#010x} {m1:#010x}",
         file_version=fver,
         contents_version=cver,
@@ -420,33 +433,44 @@ def parse_hkx_binary(path: str, data: bytes) -> HKXAnimationInfo:
 
     def read_hkarray_header(obj_rel: int) -> Tuple[Optional[int], int]:
         ptr = lfix.get(obj_rel)
-        size = struct.unpack_from("<i", data, d_start + obj_rel + 8)[0]
+        size = struct.unpack_from("<i", data, d_start + obj_rel + ptr_size)[0]
         return ptr, size
+
+    def parse_hka_animation_base(obj_off: int) -> None:
+        base = d_start + obj_off
+        anim_hdr_off = 0x10 if is_64 else 0x08
+        ann_tracks_off = 0x28 if is_64 else 0x1C
+        ann_track_stride = 24 if is_64 else 16
+        ann_arr_off = 8 if is_64 else 4
+        ann_item_stride = 16 if is_64 else 8
+        ann_text_off = 8 if is_64 else 4
+
+        info.anim_type, info.duration, info.num_transform_tracks, info.num_float_tracks = struct.unpack_from(
+            "<ifii", data, base + anim_hdr_off
+        )
+        ann_ptr, ann_size = read_hkarray_header(obj_off + ann_tracks_off)
+        if ann_ptr is not None and ann_size > 0:
+            for ti in range(ann_size):
+                t_rel = ann_ptr + ti * ann_track_stride
+                name_dst = lfix.get(t_rel)
+                tname = _read_cstr(data, d_start + name_dst) if name_dst is not None else ""
+                info.annotation_track_names.append(tname)
+                a_ptr, a_size = read_hkarray_header(t_rel + ann_arr_off)
+                if a_ptr is not None and a_size > 0:
+                    for ai in range(a_size):
+                        a_rel = a_ptr + ai * ann_item_stride
+                        atime = struct.unpack_from("<f", data, d_start + a_rel)[0]
+                        txt_dst = lfix.get(a_rel + ann_text_off)
+                        atext = _read_cstr(data, d_start + txt_dst) if txt_dst is not None else ""
+                        info.annotations.append((ti, tname, atime, atext))
 
     for obj_off, cname in vfix:
         if cname == "hkaSplineCompressedAnimation":
             info.anim_class = cname
             base = d_start + obj_off
-            info.anim_type, info.duration, info.num_transform_tracks, info.num_float_tracks = struct.unpack_from(
-                "<ifii", data, base + 0x10
-            )
-            # Annotation tracks array at +0x28
-            ann_ptr, ann_size = read_hkarray_header(obj_off + 0x28)
-            if ann_ptr is not None and ann_size > 0:
-                for ti in range(ann_size):
-                    t_rel = ann_ptr + ti * 24
-                    name_dst = lfix.get(t_rel)
-                    tname = _read_cstr(data, d_start + name_dst) if name_dst is not None else ""
-                    info.annotation_track_names.append(tname)
-                    a_ptr, a_size = read_hkarray_header(t_rel + 8)
-                    if a_ptr is not None and a_size > 0:
-                        for ai in range(a_size):
-                            a_rel = a_ptr + ai * 16
-                            atime = struct.unpack_from("<f", data, d_start + a_rel)[0]
-                            txt_dst = lfix.get(a_rel + 8)
-                            atext = _read_cstr(data, d_start + txt_dst) if txt_dst is not None else ""
-                            info.annotations.append((ti, tname, atime, atext))
+            parse_hka_animation_base(obj_off)
 
+            sub_off = 0x38 if is_64 else 0x28
             (
                 info.num_frames,
                 info.num_blocks,
@@ -455,39 +479,54 @@ def parse_hkx_binary(path: str, data: bytes) -> HKXAnimationInfo:
                 info.block_duration,
                 info.block_inv_duration,
                 info.frame_duration,
-            ) = struct.unpack_from("<4i3f", data, base + 0x38)
+            ) = struct.unpack_from("<4i3f", data, base + sub_off)
 
-            bo_ptr, bo_size = read_hkarray_header(obj_off + 0x58)
+            bo_ptr, bo_size = read_hkarray_header(obj_off + (0x58 if is_64 else 0x44))
             if bo_ptr is not None and bo_size > 0:
                 info.block_offsets = list(struct.unpack_from(f"<{bo_size}I", data, d_start + bo_ptr))
 
-            fbo_ptr, fbo_size = read_hkarray_header(obj_off + 0x68)
+            fbo_ptr, fbo_size = read_hkarray_header(obj_off + (0x68 if is_64 else 0x50))
             if fbo_ptr is not None and fbo_size > 0:
                 info.float_block_offsets = list(struct.unpack_from(f"<{fbo_size}I", data, d_start + fbo_ptr))
 
-            sd_ptr, sd_size = read_hkarray_header(obj_off + 0x98)
+            sd_ptr, sd_size = read_hkarray_header(obj_off + (0x98 if is_64 else 0x74))
             if sd_ptr is not None and sd_size > 0:
                 info.spline_data = data[d_start + sd_ptr:d_start + sd_ptr + sd_size]
 
+        elif cname == "hkaInterleavedUncompressedAnimation":
+            info.anim_class = cname
+            parse_hka_animation_base(obj_off)
+
+            tr_off = 0x38 if is_64 else 0x28
+            tr_ptr, tr_size = read_hkarray_header(obj_off + tr_off)
+            if tr_ptr is not None and tr_size > 0:
+                tr_bytes = tr_size * 48
+                info.interleaved_transforms = data[d_start + tr_ptr:d_start + tr_ptr + tr_bytes]
+                if info.num_transform_tracks > 0:
+                    info.num_frames = tr_size // info.num_transform_tracks
+                    if info.num_frames > 1 and info.duration > 0.0:
+                        info.frame_duration = info.duration / (info.num_frames - 1)
+
         elif cname == "hkaAnimationBinding":
-            skel_dst = lfix.get(obj_off + 0x10)
+            skel_dst = lfix.get(obj_off + (0x10 if is_64 else 0x08))
             if skel_dst is not None:
                 info.original_skeleton_name = _read_cstr(data, d_start + skel_dst)
-            tb_ptr, tb_size = read_hkarray_header(obj_off + 0x20)
+            tb_ptr, tb_size = read_hkarray_header(obj_off + (0x20 if is_64 else 0x10))
             if tb_ptr is not None and tb_size > 0:
                 info.track_to_bone_indices = list(struct.unpack_from(f"<{tb_size}h", data, d_start + tb_ptr))
-            fb_ptr, fb_size = read_hkarray_header(obj_off + 0x30)
+            fb_ptr, fb_size = read_hkarray_header(obj_off + (0x30 if is_64 else 0x1C))
             if fb_ptr is not None and fb_size > 0:
                 info.float_track_to_slot_indices = list(struct.unpack_from(f"<{fb_size}h", data, d_start + fb_ptr))
-            info.blend_hint = struct.unpack_from("<b", data, d_start + obj_off + 0x40)[0]
+            info.blend_hint = struct.unpack_from("<b", data, d_start + obj_off + (0x40 if is_64 else 0x28))[0]
 
         elif cname == "hkaDefaultAnimatedReferenceFrame":
             info.has_ref_frame = True
             base = d_start + obj_off
+            # hkVector4 is 16-byte aligned in both 32-bit and 64-bit Havok 2010
             info.ref_frame_up = struct.unpack_from("<4f", data, base + 0x10)
             info.ref_frame_forward = struct.unpack_from("<4f", data, base + 0x20)
             info.ref_frame_duration = struct.unpack_from("<f", data, base + 0x30)[0]
-            _, n_samples = read_hkarray_header(obj_off + 0x38)
+            _, n_samples = read_hkarray_header(obj_off + (0x38 if is_64 else 0x34))
             info.ref_frame_num_samples = n_samples
 
     return info

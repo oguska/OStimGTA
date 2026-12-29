@@ -506,10 +506,62 @@ def fnv1a32(b):
     return h
 
 
-def write_file(path, scenes, names):
-    """scenes: {scene id: [None | [(dur, contacts) per actor] per speed]}"""
-    recs = sorted((fnv1a64(f"{sid}#{si}".encode("utf-8")), sp)
-                  for sid, sps in scenes.items() for si, sp in enumerate(sps) if sp is not None)
+def read_file(path, expected_names=None):
+    """Read an existing OCTK contact_tracks.bin into {u64_key: [(dur, [contact_tuple, ...]), ...]}.
+    Returns None if missing, corrupt, wrong version, or action name table changed."""
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+        if len(raw) < 32:
+            return None
+        magic, ver, n_recs, na, nc, nb_len, crc, _res = struct.unpack_from("<4s7I", raw, 0)
+        if magic != b"OCTK" or ver != VERSION:
+            return None
+        body = raw[32:]
+        if fnv1a32(body) != crc:
+            return None
+        expected_body_len = n_recs * 16 + na * 12 + nc * 16 + nb_len
+        if len(body) != expected_body_len:
+            return None
+        off_a = n_recs * 16
+        off_c = off_a + na * 12
+        off_n = off_c + nc * 16
+        nb_bytes = body[off_n:off_n + nb_len]
+        if expected_names is not None:
+            exp_nb = b"".join(n.encode() + b"\0" for n in expected_names)
+            if nb_bytes != exp_nb:
+                return None
+        records = {}
+        for i in range(n_recs):
+            key, first_a, n_act = struct.unpack_from("<QIB3x", body, i * 16)
+            sp = []
+            for j in range(n_act):
+                first_c, n_con, _pad, dur = struct.unpack_from("<IHHf", body, off_a + (first_a + j) * 12)
+                cs = [
+                    struct.unpack_from("<4B2H3B3b2B", body, off_c + (first_c + k) * 16)
+                    for k in range(n_con)
+                ]
+                sp.append((dur, cs))
+            records[key] = sp
+        return records
+    except Exception:
+        return None
+
+
+def write_file(path, scenes, names, extra_records=None):
+    """scenes: {scene id: [None | [(dur, contacts) per actor] per speed]}
+    extra_records: optional {u64_key: sp} preserved from an existing OCTK file (overridden by scenes)."""
+    merged = dict(extra_records) if extra_records else {}
+    for sid, sps in scenes.items():
+        for si, sp in enumerate(sps):
+            key = fnv1a64(f"{sid}#{si}".encode("utf-8"))
+            if sp is not None:
+                merged[key] = sp
+            else:
+                merged.pop(key, None)
+    recs = sorted(merged.items())
     for a, b in zip(recs, recs[1:]):
         if a[0] == b[0]:
             raise SystemExit("scene key hash collision")
@@ -548,31 +600,71 @@ def self_test(files, anim_dir):
     return worst < 1e-6
 
 
-def bake_dist(dist_dir, workers=None, log=print, progress=None, cancel=None):
+def bake_dist(dist_dir, workers=None, log=print, progress=None, cancel=None, only_packs=None):
     """Bakes <dist_dir>/data/contact_tracks.bin (installer). Without it solo scenes get no hand IK.
-    progress(done, total) is called now and then; cancel: threading.Event to stop early (nothing written)."""
+    progress(done, total) is called now and then; cancel: threading.Event to stop early (nothing written).
+    only_packs: optional iterable of pack folder names under data/scenes/ to bake incrementally and merge
+    into an existing valid contact_tracks.bin (falls back to full bake if contact_tracks.bin is missing)."""
     anim_dir = os.path.join(dist_dir, "animations")
     data = os.path.join(dist_dir, "data")
-    files = sorted(glob.glob(os.path.join(data, "scenes", "**", "*.json"), recursive=True))
+    scenes_root = os.path.join(data, "scenes")
+    out = os.path.join(data, "contact_tracks.bin")
     aliases = load_action_aliases(os.path.join(data, "actions"))
     used = sorted(PRIORS)
+    names_list = [""] + used
     names = {n: i + 1 for i, n in enumerate(used)}
+
+    existing_recs = None
+    if only_packs:
+        existing_recs = read_file(out, expected_names=names_list)
+
+    if existing_recs is not None and only_packs:
+        wanted_low = {str(p).strip().lower() for p in only_packs if str(p).strip()}
+        files = []
+        if os.path.isdir(scenes_root):
+            for entry in sorted(os.listdir(scenes_root)):
+                if entry.lower() in wanted_low:
+                    sub = os.path.join(scenes_root, entry)
+                    if os.path.isdir(sub):
+                        files.extend(sorted(glob.glob(os.path.join(sub, "**", "*.json"), recursive=True)))
+        if not files:
+            log(f"[Contacts] Incremental: 0 new scene files for {sorted(wanted_low)} — kept existing {out}")
+            return out
+    else:
+        existing_recs = None
+        files = sorted(glob.glob(os.path.join(scenes_root, "**", "*.json"), recursive=True))
+
     scenes = {}
-    with ProcessPoolExecutor(workers or max(1, (os.cpu_count() or 4) - 2), initializer=_init_worker,
-                             initargs=(anim_dir, aliases, names)) as ex:
-        for k, (sid, baked, _inf) in enumerate(ex.map(bake_scene, files, chunksize=8)):
+    max_workers = workers or max(1, (os.cpu_count() or 4) - 2)
+    if len(files) < 16 or max_workers <= 1:
+        _init_worker(anim_dir, aliases, names)
+        for k, fpath in enumerate(files):
             if cancel is not None and cancel.is_set():
-                ex.shutdown(cancel_futures=True)
                 return None
+            sid, baked, _inf = bake_scene(fpath)
             if baked is not None:
                 scenes[sid] = baked
-            if progress is not None and (k + 1) % 100 == 0:
+            if progress is not None and ((k + 1) % 25 == 0 or (k + 1) == len(files)):
                 progress(k + 1, len(files))
-    out = os.path.join(data, "contact_tracks.bin")
+    else:
+        with ProcessPoolExecutor(max_workers, initializer=_init_worker,
+                                 initargs=(anim_dir, aliases, names)) as ex:
+            for k, (sid, baked, _inf) in enumerate(ex.map(bake_scene, files, chunksize=8)):
+                if cancel is not None and cancel.is_set():
+                    ex.shutdown(cancel_futures=True)
+                    return None
+                if baked is not None:
+                    scenes[sid] = baked
+                if progress is not None and ((k + 1) % 100 == 0 or (k + 1) == len(files)):
+                    progress(k + 1, len(files))
+
     tmp = out + ".tmp"
-    nsp, _na, nc, _size = write_file(tmp, scenes, [""] + used)
+    nsp, _na, nc, _size = write_file(tmp, scenes, names_list, extra_records=existing_recs)
     os.replace(tmp, out)
-    log(f"[Contacts] {len(scenes)} scenes, {nsp} speeds, {nc} contacts -> {out}")
+    if existing_recs is not None:
+        log(f"[Contacts] Incremental: baked {len(scenes)} new/updated scenes (total {nsp} speeds, {nc} contacts) -> {out}")
+    else:
+        log(f"[Contacts] {len(scenes)} scenes, {nsp} speeds, {nc} contacts -> {out}")
     return out
 
 

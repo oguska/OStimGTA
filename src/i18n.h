@@ -270,13 +270,14 @@ enum class Str : uint16_t {
     CatFurniture,
     CatSolo,
 
-    // Settings Tabs (6 tabs — keep very concise!)
+    // Settings Tabs (7 tabs — keep very concise!)
     TabGeneral,
     TabUndressing,
     TabOrgasm,
     TabAutoMode,
     TabAudioFacial,
     TabCameraHud,
+    TabGamepad,
 
     // Common Values, Units & Entities
     On,
@@ -349,15 +350,20 @@ enum class Str : uint16_t {
     AlignTitle,
     AlignSubtitle,
     AlignActor,
+    AlignAllScene,
     AlignStep,
     AlignOffsetX,
     AlignOffsetY,
     AlignOffsetZ,
     AlignRotation,
+    AlignTiltFwd,
+    AlignTiltSide,
     AlignScale,
     AlignSosBend,
     AlignSosFlaccid,
     AlignReset,
+    AlignResetScene,
+    AlignCopyStages,
     AlignSave,
     AlignFooter,
 
@@ -411,6 +417,7 @@ enum class Str : uint16_t {
     SetNpcSearchRadius,
     SetFurnSearchRadius,
     SetAutoUseFurniture,
+    SetSuppressWanted,
     SetPenetrationAim,
     SetMaxPartnerScale,
 
@@ -435,6 +442,9 @@ enum class Str : uint16_t {
     // Settings Tab 4: AutoMode
     SetAutoModeDefault,
     SetAutoSpeedControl,
+    SetAutoNextStage,
+    SetAutoNextLoops,
+    SetTransitionBlend,
     SetAutoAnimDur,
     SetAutoForeplayThresh,
     SetAutoForeplayDur,
@@ -460,6 +470,21 @@ enum class Str : uint16_t {
     SetShowExcBars,
     SetMatchBarColor,
     SetShowKeyHints,
+    SetGamepadEnabled,
+    SetGamepadStickSens,
+    SetGamepadDeadzone,
+    SetGamepadInvertY,
+    SetGamepadMenuChord,
+    SetGamepadEndScene,
+    SetGamepadBindSpeed,
+    SetGamepadBindAutoMode,
+    SetGamepadBindPullout,
+    SetGamepadBindFreeCam,
+    SetGamepadBindCineCam,
+    SetGamepadBindSwapRoles,
+    SetGamepadBindSearchMenu,
+    SetGamepadBindToggleHud,
+    SetGamepadQuickAlign,
 
     // KEYBINDS_MENU
     KeybindsTitle,
@@ -500,6 +525,7 @@ enum class Str : uint16_t {
     MsgSurfaceGround,
     MsgFurnitureSelected,
     MsgAlignReset,
+    MsgScenePosReset,
     MsgAlignSaved,
     MsgAlignSaveErr,
     MsgConfigSaved,
@@ -683,6 +709,17 @@ enum class Str : uint16_t {
     SetCumEffects,
     SetCumDecals,
     SetCumStrength,
+    SetCumJetIntensity,
+    SetCumSprayHeight,
+    SetCumSpraySide,
+    SetCumSprayWidth,
+    SetCumColorRed,
+    SetCumColorGreen,
+    SetCumColorBlue,
+    SetCumOpacity,
+    SetCumThickness,
+    SetCumViscosity,
+    SetCumSpurtCount,
     SetCumDuration,
     SetSweat,
     SetSweatStrength,
@@ -694,6 +731,26 @@ enum class Str : uint16_t {
     SceneCleanActors,
     MsgActorsCleaned,
     MsgWaterWashed,
+    SetVoicePackFemale,
+    SetVoicePackMale,
+    SetFemaleVoiceVolume,
+    SetMaleVoiceVolume,
+    ActorsRowVoiceVol,
+    ActorsRowErection,
+    SetAudioLipSync,
+    SetLipSyncStrength,
+
+    // Modular Undressing Clothing Slots
+    SlotHeadgear,
+    SlotOuterUpper,
+    SlotHands,
+    SlotBodyGear,
+    SlotMidUpper,
+    SlotMidLower,
+    SlotShoes,
+    SlotSocks,
+    SlotUnderUpper,
+    SlotUnderLower,
 
     COUNT
 };
@@ -734,6 +791,8 @@ inline constexpr const char* kTable[kStrCount][kLangCount] = {
     {"Audio/Face", "Son/Vis.", "Ton/Ges.", "Audio/Vis.", "Audio/Cara", "Som/Rosto", "Dźw./Tw.", "Звук/Лицо", "소리/표정", "音/表情", "声音/表情", "聲音/表情"},
     /* TabCameraHud */
     {"Cam/HUD", "Cam/HUD", "Kam/HUD", "Cam/HUD", "Cám/HUD", "Câm/HUD", "Kam/HUD", "Кам./HUD", "카메라/HUD", "カメラ/HUD", "镜头/HUD", "鏡頭/HUD"},
+    /* TabGamepad */
+    {"Gamepad", "Manette", "Pad", "Pad", "Mando", "Pad", "Pad", "Геймпад", "패드", "パッド", "手柄", "手把"},
 
     // ---- Common Values, Units & Entities ----
     /* On */
@@ -787,7 +846,7 @@ inline constexpr const char* kTable[kStrCount][kLangCount] = {
     /* HudSpeed */
     {"Speed", "Vitesse", "Tempo", "Veloc.", "Veloc.", "Veloc.", "Prędk.", "Скорость", "속도", "速度", "速度", "速度"},
     /* HudAlign */
-    {"Align", "Align.", "Pos.", "Allin.", "Alinear", "Alinhar", "Pozycja", "Позиция", "정렬", "位置", "对齐", "對齊"},
+    {"Move/Pos", "Pos.", "Pos.", "Sposta", "Mover", "Mover", "Pozycja", "Позиция", "이동/위치", "移動/位置", "移动/位置", "移動/位置"},
     /* HudSearch */
     {"Search", "Cherch.", "Suche", "Cerca", "Buscar", "Buscar", "Szukaj", "Поиск", "검색", "検索", "搜索", "搜尋"},
     /* HudAuto */
@@ -959,7 +1018,7 @@ inline constexpr const char* kTable[kStrCount][kLangCount] = {
     /* SceneFreeCam */
     {"FreeCam", "Caméra libre", "Freie Kamera", "FreeCam", "Cámara libre", "Câmera livre", "Wolna kamera", "Свободная камера", "자유 카메라", "フリーカメラ", "自由镜头", "自由鏡頭"},
     /* SceneAlign */
-    {"Alignment", "Alignement", "Ausrichtung", "Allineamento", "Alineación", "Alinhamento", "Wyrównanie", "Выравнивание", "위치 정렬", "位置調整", "位置对齐", "位置對齊"},
+    {"Move & Position", "Déplacer / Position", "Bewegen / Position", "Sposta / Posizione", "Mover / Posición", "Mover / Posição", "Przesuń / Pozycja", "Переместить / Позиция", "이동 및 위치", "移動 / 位置調整", "移动与位置", "移動與位置"},
     /* SceneSearch */
     {"Browse All Scenes", "Parcourir les scènes", "Alle Szenen suchen", "Sfoglia scene", "Explorar escenas", "Explorar cenas", "Przeglądaj sceny", "Поиск всех сцен", "모든 장면 검색", "全シーン検索", "浏览所有场景", "瀏覽所有場景"},
     /* SceneFurniture */
@@ -984,32 +1043,38 @@ inline constexpr const char* kTable[kStrCount][kLangCount] = {
 
     // ---- ALIGN_MENU ----
     /* AlignTitle */
-    {"6-DOF Alignment", "Alignement 6-DOF", "6-DOF-Ausrichtung", "Allineamento 6-DOF", "Alineación 6-DOF", "Alinhamento 6-DOF", "Wyrównanie 6-DOF", "Выравнивание 6-DOF", "6-DOF 위치 정렬", "6-DOF 位置調整", "6-DOF 位置对齐", "6-DOF 位置對齊"},
+    {"Move & Position", "Déplacer et Position", "Bewegen & Position", "Sposta e Posizione", "Mover y Posición", "Mover e Posição", "Przesuń i Pozycja", "Перемещение и позиция", "이동 및 위치 조정", "移動・位置調整", "移动与位置调整", "移動與位置調整"},
     /* AlignSubtitle */
-    {"Real-time fine position adjustment",
-     "Ajustement précis en temps réel",
-     "Feinjustierung in Echtzeit",
-     "Regolazione fine in tempo reale",
-     "Ajuste fino en tiempo real",
-     "Ajuste fino em tempo real",
-     "Precyzyjna regulacja w czasie rzecz.",
-     "Точная подстройка позиции в реальном времени",
-     "실시간 정밀 위치 조정",
-     "リアルタイム位置微調整",
-     "实时精细位置调整",
-     "即時精細位置調整"},
+    {"Move all characters or fine-tune one",
+     "Déplacer tous les persos ou ajuster un",
+     "Alle bewegen oder einzelnen anpassen",
+     "Sposta tutti o regola un personaggio",
+     "Mover todos o ajustar un personaje",
+     "Mover todos ou ajustar um personagem",
+     "Przesuń wszystkich lub jedną postać",
+     "Сдвиг всех персонажей или подгонка одного",
+     "전체 이동 또는 개별 캐릭터 조정",
+     "全員移動または個別キャラ調整",
+     "整体移动角色或微调单个角色",
+     "整體移動角色或微調單一角色"},
     /* AlignActor */
-    {"Actor", "Acteur", "Akteur", "Attore", "Actor", "Ator", "Aktor", "Актёр", "배우", "アクター", "角色", "角色"},
+    {"Target", "Cible", "Ziel", "Target", "Objetivo", "Alvo", "Cel", "Кого двигать", "대상", "対象", "目标", "目標"},
+    /* AlignAllScene */
+    {"All Actors (Scene)", "Tous (Scène)", "Alle (Szene)", "Tutti (Scena)", "Todos (Escena)", "Todos (Cena)", "Wszyscy (Scena)", "Все актёры (Сцена)", "전체 배우 (장면)", "全員 (シーン)", "全部角色 (场景)", "全部角色 (場景)"},
     /* AlignStep */
     {"Step Size", "Pas", "Schrittweite", "Passo", "Paso", "Passo", "Krok", "Шаг смещения", "조정 단위", "調整幅", "步进", "步進"},
     /* AlignOffsetX */
-    {"Offset X", "Décalage X", "Versatz X", "Offset X", "Desplaz. X", "Desloc. X", "Przesunięcie X", "Смещение X", "X 오프셋", "X オフセット", "X 偏移", "X 偏移"},
+    {"Left / Right (X)", "Gauche / Droite (X)", "Links / Rechts (X)", "Sinistra / Destra (X)", "Izq. / Der. (X)", "Esq. / Dir. (X)", "Lewo / Prawo (X)", "Влево / Вправо (X)", "좌 / 우 (X)", "左 / 右 (X)", "左 / 右 (X)", "左 / 右 (X)"},
     /* AlignOffsetY */
-    {"Offset Y", "Décalage Y", "Versatz Y", "Offset Y", "Desplaz. Y", "Desloc. Y", "Przesunięcie Y", "Смещение Y", "Y 오프셋", "Y オフセット", "Y 偏移", "Y 偏移"},
+    {"Forward / Back (Y)", "Avant / Arrière (Y)", "Vor / Zurück (Y)", "Avanti / Indietro (Y)", "Adelante / Atrás (Y)", "Frente / Trás (Y)", "Przód / Tył (Y)", "Вперёд / Назад (Y)", "앞 / 뒤 (Y)", "前 / 後 (Y)", "前 / 后 (Y)", "前 / 後 (Y)"},
     /* AlignOffsetZ */
-    {"Height Z", "Hauteur Z", "Höhe Z", "Altezza Z", "Altura Z", "Altura Z", "Wysokość Z", "Высота Z", "Z 높이", "Z 高さ", "Z 高度", "Z 高度"},
+    {"Up / Down (Z)", "Haut / Bas (Z)", "Hoch / Runter (Z)", "Su / Giù (Z)", "Arriba / Abajo (Z)", "Cima / Baixo (Z)", "Góra / Dół (Z)", "Вверх / Вниз (Z)", "위 / 아래 (Z)", "上 / 下 (Z)", "上 / 下 (Z)", "上 / 下 (Z)"},
     /* AlignRotation */
     {"Rotation (°)", "Rotation (°)", "Drehung (°)", "Rotazione (°)", "Rotación (°)", "Rotação (°)", "Obrót (°)", "Поворот (°)", "회전 (°)", "回転 (°)", "旋转 (°)", "旋轉 (°)"},
+    /* AlignTiltFwd */
+    {"Body Tilt Fwd / Back (°)", "Inclin. corps Av / Arr (°)", "Körperneig. Vor / Zur (°)", "Inclin. corpo Av / Ind (°)", "Inclin. cuerpo Ad / At (°)", "Inclin. corpo Fr / Tr (°)", "Pochyl. ciała Prz / Tył (°)", "Наклон тела вперёд/назад (°)", "몸체 앞 / 뒤 기울기 (°)", "体全体の前後傾き (°)", "全身前 / 后倾斜 (°)", "全身前 / 後傾斜 (°)"},
+    /* AlignTiltSide */
+    {"Body Roll Left / Right (°)", "Roulis corps G / D (°)", "Körperneig. L / R (°)", "Rollio corpo S / D (°)", "Ladeo cuerpo Iz / Dr (°)", "Inclin. corpo Esq / Dir (°)", "Przechył ciała L / P (°)", "Крен тела влево/вправо (°)", "몸체 좌 / 우 기울기 (°)", "体全体の左右傾き (°)", "全身左 / 右倾斜 (°)", "全身左 / 右傾斜 (°)"},
     /* AlignScale */
     {"Scale", "Échelle", "Skalierung", "Scala", "Escala", "Escala", "Skala", "Масштаб", "크기", "スケール", "缩放", "縮放"},
     /* AlignSosBend */
@@ -1018,21 +1083,25 @@ inline constexpr const char* kTable[kStrCount][kLangCount] = {
     {"Flaccid (-10)", "Flasque (-10)", "Schlaff (-10)", "Flaccido (-10)", "Flácido (-10)", "Flácido (-10)", "Wiotki (-10)", "Вялый (-10)", "이완 (-10)", "弛緩 (-10)", "松弛 (-10)", "鬆弛 (-10)"},
     /* AlignReset */
     {"Reset Pose", "Réinitialiser pose", "Pose zurücksetzen", "Ripristina posa", "Restablecer pose", "Redefinir pose", "Resetuj pozę", "Сбросить позу", "포즈 초기화", "ポーズ初期化", "重置姿势", "重置姿勢"},
+    /* AlignResetScene */
+    {"Reset Scene Position", "Réinit. position scène", "Szenenposition zurücks.", "Ripristina pos. scena", "Restablecer posición", "Redefinir pos. cena", "Resetuj pozycję sceny", "Сбросить позицию сцены", "장면 위치 초기화", "シーン位置をリセット", "重置场景位置", "重設場景位置"},
+    /* AlignCopyStages */
+    {"Copy to All Stages", "Copier à toutes les étapes", "Auf alle Stufen kopieren", "Copia in tutte le fasi", "Copiar a todas las fases", "Copiar p/ todas as fases", "Kopiuj do wszystkich etapów", "Копировать во все стадии", "모든 단계에 복사", "全ステージにコピー", "复制到所有阶段", "複製到所有階段"},
     /* AlignSave */
     {"Save to alignment.json", "Enreg. alignment.json", "In alignment.json sp.", "Salva alignment.json", "Guardar alignment.json", "Salvar alignment.json", "Zapisz alignment.json", "Сохранить в alignment.json", "alignment.json 저장", "alignment.json に保存", "保存到 alignment.json", "儲存到 alignment.json"},
     /* AlignFooter */
-    {"↑/↓ Param   ←/→ Adjust   Enter Action   Esc Back",
-     "↑/↓ Param.   ←/→ Ajuster   Entrée Action   Échap Retour",
-     "↑/↓ Param.   ←/→ Ändern   Enter Aktion   Esc Zurück",
-     "↑/↓ Param.   ←/→ Regola   Invio Azione   Esc Indietro",
-     "↑/↓ Parám.   ←/→ Ajustar   Enter Acción   Esc Atrás",
-     "↑/↓ Parâm.   ←/→ Ajustar   Enter Ação   Esc Voltar",
-     "↑/↓ Param.   ←/→ Zmień   Enter Akcja   Esc Wstecz",
-     "↑/↓ Параметр   ←/→ Изменить   Enter Действие   Esc Назад",
-     "↑/↓ 항목   ←/→ 조정   Enter 실행   Esc 뒤로",
-     "↑/↓ 項目   ←/→ 調整   Enter 実行   Esc 戻る",
-     "↑/↓ 参数   ←/→ 调整   Enter 执行   Esc 返回",
-     "↑/↓ 參數   ←/→ 調整   Enter 執行   Esc 返回"},
+    {"↑/↓ Row  ←/→ Move  Shift+←/→ 5×  Esc Back",
+     "↑/↓ Ligne  ←/→ Bouger  Shift+←/→ 5×  Échap Retour",
+     "↑/↓ Zeile  ←/→ Bewegen  Shift+←/→ 5×  Esc Zurück",
+     "↑/↓ Riga  ←/→ Sposta  Shift+←/→ 5×  Esc Indietro",
+     "↑/↓ Fila  ←/→ Mover  Shift+←/→ 5×  Esc Atrás",
+     "↑/↓ Linha  ←/→ Mover  Shift+←/→ 5×  Esc Voltar",
+     "↑/↓ Wiersz  ←/→ Przesuń  Shift+←/→ 5×  Esc Wstecz",
+     "↑/↓ Строка  ←/→ Сдвиг  Shift+←/→ 5×  Esc Назад",
+     "↑/↓ 항목  ←/→ 이동  Shift+←/→ 5×  Esc 뒤로",
+     "↑/↓ 項目  ←/→ 移動  Shift+←/→ 5×  Esc 戻る",
+     "↑/↓ 行  ←/→ 移动  Shift+←/→ 5×  Esc 返回",
+     "↑/↓ 列  ←/→ 移動  Shift+←/→ 5×  Esc 返回"},
 
     // ---- SEARCH_MENU ----
     /* SearchTitle */
@@ -1303,6 +1372,8 @@ inline constexpr const char* kTable[kStrCount][kLangCount] = {
     {"Furniture search radius", "Rayon recherche meubles", "Möbel-Suchradius", "Raggio ricerca mobili", "Radio búsqueda muebles", "Raio de busca móveis", "Promień szukania mebli", "Радиус поиска мебели", "가구 검색 반경", "家具検索半径", "家具搜索半径", "家具搜尋半徑"},
     /* SetAutoUseFurniture */
     {"Auto-select furniture", "Choix auto de meuble", "Möbel auto-wählen", "Scelta auto mobili", "Auto-elegir mueble", "Auto-escolher móvel", "Auto-wybór mebli", "Авто-выбор мебели", "가구 자동 선택", "家具を自動選択", "自动选择家具", "自動選擇家具"},
+    /* SetSuppressWanted */
+    {"Suppress wanted level", "Bloquer indice de recherche", "Fahndungslevel unterdrücken", "Disattiva livello sospetto", "Suprimir nivel de búsqueda", "Suprimir nível de procurado", "Blokuj poziom pościgu", "Подавлять розыск в сцене", "수배 레벨 억제", "手配度を抑制", "场景中屏蔽通缉", "場景中屏蔽通緝"},
     /* SetPenetrationAim */
     {"Penetration aiming", "Visée de pénétration", "Penetrations-Ausrichtung", "Mira penetrazione", "Guía de penetración", "Mira de penetração", "Celowanie penetracji", "Наведение при проникновении", "삽입 조준", "挿入の照準", "插入对准", "插入對準"},
     /* SetMaxPartnerScale */
@@ -1345,6 +1416,12 @@ inline constexpr const char* kTable[kStrCount][kLangCount] = {
     {"Auto-Mode by default", "Mode Auto par défaut", "Auto-Modus als Standard", "Modo Auto predefinito", "Modo Auto por defecto", "Modo Auto padrão", "Tryb Auto domyślnie", "Авто-режим по умолчанию", "기본 자동 모드", "デフォルトでオート", "默认开启自动模式", "預設開啟自動模式"},
     /* SetAutoSpeedControl */
     {"Auto speed control", "Contrôle vitesse auto", "Auto-Tempokontrolle", "Controllo veloc. auto", "Control velocidad auto", "Controle veloc. auto", "Auto-kontrola prędkości", "Авто-контроль скорости", "자동 속도 조절", "自動速度制御", "自动速度控制", "自動速度控制"},
+    /* SetAutoNextStage */
+    {"Auto-Next stage", "Étape suivante auto", "Auto-Weiter (Stufe)", "Avanzamento auto (Next)", "Avance auto (Next)", "Avanço auto (Next)", "Auto-następny etap", "Авто-переход Next", "자동 다음 단계 (Next)", "自動Next進行", "自动下一阶段 (Next)", "自動下一階段 (Next)"},
+    /* SetAutoNextLoops */
+    {"Loops before Auto-Next", "Boucles avant Auto-Next", "Loops vor Auto-Weiter", "Cicli prima di Auto-Next", "Ciclos antes Auto-Next", "Ciclos antes Auto-Next", "Pętle przed Auto-Next", "Циклов до Auto-Next", "자동 전환 전 반복", "自動Next前のループ数", "自动切换前循环次数", "自動切換前循環次數"},
+    /* SetTransitionBlend */
+    {"Stage transition blend", "Fondu de transition", "Übergangs-Blending", "Sfumatura transizione", "Mezcla de transición", "Suavização transição", "Płynność przejść", "Плавность переходов", "단계 전환 블렌딩", "ステージ遷移ブレンド", "阶段过渡平滑", "階段過渡平滑"},
     /* SetAutoAnimDur */
     {"Scene duration (Auto)", "Durée scène (Auto)", "Szenendauer (Auto)", "Durata scena (Auto)", "Duración escena (Auto)", "Duração cena (Auto)", "Czas sceny (Auto)", "Длительность сцены (Авто)", "장면 지속 시간 (자동)", "シーン時間 (オート)", "场景时长 (自动)", "場景時長 (自動)"},
     /* SetAutoForeplayThresh */
@@ -1391,6 +1468,36 @@ inline constexpr const char* kTable[kStrCount][kLangCount] = {
     {"Gender bar colors", "Couleur par genre", "Balkenfarbe nach Geschl.", "Colori barre per sesso", "Color barras por sexo", "Cor barras por gênero", "Kolor pasków wg płci", "Цвет полос по полу", "성별별 게이지 색상", "性別ごとのバー色", "按性别着色进度条", "按性別著色進度條"},
     /* SetShowKeyHints */
     {"Key hints (65%)", "Aide touches (65%)", "Tastenhinweise (65%)", "Suggerimenti tasti (65%)", "Ayuda de teclas (65%)", "Dicas de teclas (65%)", "Podpowiedzi klawiszy", "Подсказки клавиш (65%)", "단축키 힌트 (65%)", "キーヒント (65%)", "按键提示 (65%)", "按鍵提示 (65%)"},
+    /* SetGamepadEnabled */
+    {"Gamepad support", "Manette", "Controller", "Controller", "Mando", "Controle", "Kontroler", "Поддержка геймпада", "게임패드 지원", "コントローラー対応", "手柄支持", "手把支援"},
+    /* SetGamepadStickSens */
+    {"Gamepad stick sens.", "Sensibilité stick", "Stick-Empfindl.", "Sensibilità stick", "Sensib. stick", "Sensib. analógico", "Czułość drążka", "Чувствит. стика", "스틱 감도", "スティック感度", "摇杆灵敏度", "搖桿靈敏度"},
+    /* SetGamepadDeadzone */
+    {"Gamepad deadzone", "Zone morte stick", "Stick-Totzone", "Zona morta stick", "Zona muerta", "Zona morta", "Martwa strefa", "Мёртвая зона стика", "스틱 데드존", "デッドゾーン", "摇杆死区", "搖桿死區"},
+    /* SetGamepadInvertY */
+    {"Gamepad invert Y", "Inverser axe Y", "Y-Achse invertieren", "Inverti asse Y", "Invertir eje Y", "Inverter eixo Y", "Odwróć oś Y", "Инверсия оси Y", "Y축 반전", "Y軸反転", "反转Y轴", "反轉Y軸"},
+    /* SetGamepadMenuChord */
+    {"Menu open chord", "Accord ouv. menu", "Menü-Tastenkombi", "Combo apri menu", "Combo abrir menú", "Combo abrir menu", "Skrót menu", "Комбинация меню", "메뉴 열기 조합", "メニュー開閉組合せ", "打开菜单组合键", "開啟選單組合鍵"},
+    /* SetGamepadEndScene */
+    {"End scene bind", "Fin de scène", "Szene beenden", "Termina scena", "Finalizar escena", "Encerrar cena", "Zakończ scenę", "Завершить сцену", "장면 종료 버튼", "シーン終了操作", "结束场景按键", "結束場景按鍵"},
+    /* SetGamepadBindSpeed */
+    {"Speed - / + bind", "Vitesse - / +", "Tempo - / +", "Velocità - / +", "Velocidad - / +", "Velocidade - / +", "Tempo - / +", "Скорость - / +", "속도 - / + 버튼", "速度 - / + 操作", "速度 - / + 按键", "速度 - / + 按鍵"},
+    /* SetGamepadBindAutoMode */
+    {"Auto-Mode bind", "Mode Auto", "Auto-Modus", "Modalità Auto", "Modo Auto", "Modo Auto", "Tryb Auto", "Авто-режим", "자동 모드 버튼", "オートモード", "自动模式按键", "自動模式按鍵"},
+    /* SetGamepadBindPullout */
+    {"Pullout / Climax", "Retrait / Org.", "Rückzug / Org.", "Ritiro / Climax", "Retirada / Clímax", "Retirada / Clímax", "Finał / Orgazm", "Финал / Оргазм", "절정 / 빼기 버튼", "絶頂 / フィニッシュ", "高潮 / 抽出按键", "高潮 / 抽出按鍵"},
+    /* SetGamepadBindFreeCam */
+    {"FreeCam bind", "Caméra libre", "Freie Kamera", "Telecam. libera", "Cámara libre", "Câmera livre", "Wolna kamera", "Свободн. камера", "자유 카메라 버튼", "フリーカメラ", "自由镜头按键", "自由鏡頭按鍵"},
+    /* SetGamepadBindCineCam */
+    {"Cinematic / POV", "Cinéma / POV", "Kino / POV", "Cinema / POV", "Cine / POV", "Cinema / POV", "Kino / POV", "Кино / POV", "시네마틱 / POV", "シネマ / POV", "电影 / POV 按键", "電影 / POV 按鍵"},
+    /* SetGamepadBindSwapRoles */
+    {"Swap roles bind", "Inverser rôles", "Rollen tauschen", "Scambia ruoli", "Cambiar roles", "Trocar papéis", "Zamień role", "Смена ролей", "역할 전환 버튼", "役割切替", "切换角色按键", "切換角色按鍵"},
+    /* SetGamepadBindSearchMenu */
+    {"Scene browser", "Parcourir scènes", "Szenen-Browser", "Sfoglia scene", "Buscar escenas", "Explorar cenas", "Przegląd scen", "Поиск сцен", "장면 검색 버튼", "シーン検索", "场景浏览按键", "場景瀏覽按鍵"},
+    /* SetGamepadBindToggleHud */
+    {"Toggle HUD bind", "Afficher HUD", "HUD umschalten", "Mostra/Nascondi HUD", "Mostrar HUD", "Alternar HUD", "Przełącz HUD", "Скрыть / Пок. HUD", "HUD 전환 버튼", "HUD切替", "切换 HUD 按键", "切換 HUD 按鍵"},
+    /* SetGamepadQuickAlign */
+    {"Quick-Align (closed menu)", "Align. rapide (menu fermé)", "Schnell-Ausrichten", "Allin. rapido (chiuso)", "Alineación rápida", "Alinhamento rápido", "Szybkie wyrównanie", "Быстр. выравнивание", "빠른 정렬 (메뉴 닫힘)", "クイック調整 (閉メニュー)", "快速对齐 (关菜单)", "快速對齊 (關選單)"},
 
     // ---- KEYBINDS_MENU ----
     /* KeybindsTitle */
@@ -1419,7 +1526,7 @@ inline constexpr const char* kTable[kStrCount][kLangCount] = {
     /* KbSpeedUp */
     {"Speed +", "Vitesse +", "Tempo +", "Velocità +", "Velocidad +", "Velocidade +", "Prędkość +", "Скорость +", "속도 +", "速度 +", "速度 +", "速度 +"},
     /* KbAlignMenu */
-    {"Alignment Menu", "Menu alignement", "Ausrichtungsmenü", "Menu allineamento", "Menú alineación", "Menu alinhamento", "Menu wyrównania", "Меню выравнивания", "위치 정렬 메뉴", "位置調整メニュー", "对齐菜单", "對齊選單"},
+    {"Move & Position", "Déplacer / Position", "Bewegen / Position", "Sposta / Posizione", "Mover / Posición", "Mover / Posição", "Przesuń / Pozycja", "Перемещение / Позиция", "이동 및 위치", "移動・位置調整", "移动与位置", "移動與位置"},
     /* KbSearchMenu */
     {"Scene Search", "Recherche scènes", "Szenensuche", "Ricerca scene", "Buscar escenas", "Buscar cenas", "Szukaj scen", "Поиск сцен", "장면 검색", "シーン検索", "场景搜索", "場景搜尋"},
     /* KbAutoMode */
@@ -1676,6 +1783,8 @@ inline constexpr const char* kTable[kStrCount][kLangCount] = {
     {"Selected furniture: ", "Meuble sélectionné : ", "Gewähltes Möbel: ", "Mobile selezionato: ", "Mueble seleccionado: ", "Móvel selecionado: ", "Wybrany mebel: ", "Выбрана мебель: ", "선택한 가구: ", "選択した家具: ", "已选家具: ", "已選家具: "},
     /* MsgAlignReset */
     {"Alignment reset", "Alignement réinitialisé", "Ausrichtung zurückgesetzt", "Allineamento ripristinato", "Alineación restablecida", "Alinhamento redefinido", "Wyrównanie zresetowane", "Выравнивание сброшено", "위치 정렬 초기화됨", "位置調整をリセット", "对齐已重置", "對齊已重設"},
+    /* MsgScenePosReset */
+    {"Scene position reset", "Position de la scène réinit.", "Szenenposition zurückgesetzt", "Posizione scena ripristinata", "Posición de escena restablecida", "Posição da cena redefinida", "Pozycja sceny zresetowana", "Позиция сцены сброшена", "장면 위치 초기화됨", "シーン位置をリセットしました", "场景位置已重置", "場景位置已重設"},
     /* MsgAlignSaved */
     {"Alignment saved to alignment.json", "Alignement sauvé dans alignment.json", "Ausrichtung in alignment.json gespeichert", "Allineamento salvato in alignment.json", "Alineación guardada en alignment.json", "Alinhamento salvo em alignment.json", "Wyrównanie zapisane w alignment.json", "Выравнивание сохранено в alignment.json", "alignment.json에 정렬 저장됨", "alignment.json に保存しました", "对齐已保存到 alignment.json", "對齊已儲存至 alignment.json"},
     /* MsgAlignSaveErr */
@@ -3131,6 +3240,83 @@ inline constexpr const char* kTable[kStrCount][kLangCount] = {
      "OCum 強度",
      "OCum 强度",
      "OCum 強度"},
+    /* SetCumJetIntensity */
+    {"OCum Jet Intensity",
+     "Puissance du Jet OCum",
+     "OCum-Strahlstärke",
+     "Intensità Getto OCum",
+     "Intensidad del Chorro OCum",
+     "Intensidade do Jato OCum",
+     "Siła Strumienia OCum",
+     "Интенсивность струи (OCum)",
+     "OCum 분사 강도",
+     "OCum 噴射強度",
+     "OCum 喷射强度",
+     "OCum 噴射強度"},
+    /* SetCumSprayHeight */
+    {"OCum Spray Height",
+     "Hauteur du Jet OCum",
+     "OCum-Strahlhöhe",
+     "Altezza Getto OCum",
+     "Altura del Chorro OCum",
+     "Altura do Jato OCum",
+     "Wysokość Strumienia OCum",
+     "Высота струи (OCum)",
+     "OCum 분사 높이",
+     "OCum 噴射の高さ",
+     "OCum 喷射高度",
+     "OCum 噴射高度"},
+    /* SetCumSpraySide */
+    {"OCum Spray Left / Right",
+     "Jet OCum Gauche / Droite",
+     "OCum-Strahl Links / Rechts",
+     "Getto OCum Sin. / Des.",
+     "Chorro OCum Izq. / Der.",
+     "Jato OCum Esq. / Dir.",
+     "Strumień OCum Lewo / Prawo",
+     "Струя влево / вправо (OCum)",
+     "OCum 분사 좌/우",
+     "OCum 噴射 左/右",
+     "OCum 喷射 左/右",
+     "OCum 噴射 左/右"},
+    /* SetCumSprayWidth */
+    {"OCum Spray Width",
+     "Largeur du Jet OCum",
+     "OCum-Strahlbreite",
+     "Ampiezza Getto OCum",
+     "Anchura del Chorro OCum",
+     "Largura do Jato OCum",
+     "Szerokość Strumienia OCum",
+     "Ширина струи (OCum)",
+     "OCum 분사 폭",
+     "OCum 噴射の幅",
+     "OCum 喷射宽度",
+     "OCum 噴射寬度"},
+    /* SetCumColorRed */
+    {"OCum Colour: Red", "Couleur OCum : Rouge", "OCum-Farbe: Rot", "Colore OCum: Rosso", "Color OCum: Rojo", "Cor OCum: Vermelho", "Kolor OCum: Czerwony", "Цвет OCum: красный", "OCum 색상: 빨강", "OCum 色: 赤", "OCum 颜色：红", "OCum 顏色：紅"},
+    /* SetCumColorGreen */
+    {"OCum Colour: Green", "Couleur OCum : Vert", "OCum-Farbe: Grün", "Colore OCum: Verde", "Color OCum: Verde", "Cor OCum: Verde", "Kolor OCum: Zielony", "Цвет OCum: зелёный", "OCum 색상: 초록", "OCum 色: 緑", "OCum 颜色：绿", "OCum 顏色：綠"},
+    /* SetCumColorBlue */
+    {"OCum Colour: Blue", "Couleur OCum : Bleu", "OCum-Farbe: Blau", "Colore OCum: Blu", "Color OCum: Azul", "Cor OCum: Azul", "Kolor OCum: Niebieski", "Цвет OCum: синий", "OCum 색상: 파랑", "OCum 色: 青", "OCum 颜色：蓝", "OCum 顏色：藍"},
+    /* SetCumOpacity */
+    {"OCum Opacity", "Opacité OCum", "OCum-Deckkraft", "Opacità OCum", "Opacidad OCum", "Opacidade OCum", "Krycie OCum", "Непрозрачность OCum", "OCum 불투명도", "OCum 不透明度", "OCum 不透明度", "OCum 不透明度"},
+    /* SetCumThickness */
+    {"OCum Thickness", "Épaisseur OCum", "OCum-Dicke", "Spessore OCum", "Grosor OCum", "Espessura OCum", "Grubość OCum", "Толщина OCum", "OCum 두께", "OCum 厚み", "OCum 厚度", "OCum 厚度"},
+    /* SetCumViscosity */
+    {"OCum Viscosity", "Viscosité OCum", "OCum-Zähflüssigkeit", "Viscosità OCum", "Viscosidad OCum", "Viscosidade OCum", "Lepkość OCum", "Вязкость OCum", "OCum 점도", "OCum 粘度", "OCum 粘稠度", "OCum 黏稠度"},
+    /* SetCumSpurtCount */
+    {"OCum Spurt Count",
+     "Nombre de Jets OCum",
+     "OCum-Stöße Anzahl",
+     "Numero di Getti OCum",
+     "Cantidad de Chorros OCum",
+     "Quantidade de Jatos OCum",
+     "Liczba Wystrzałów OCum",
+     "Количество выстрелов (OCum)",
+     "OCum 발사 횟수",
+     "OCum 噴射回数",
+     "OCum 喷射次数",
+     "OCum 噴射次數"},
     /* SetCumDuration */
     {"OCum Drying Duration",
      "Durée de Séchage OCum",
@@ -3274,6 +3460,240 @@ inline constexpr const char* kTable[kStrCount][kLangCount] = {
      "水に入って体の跡が洗い流されました。",
      "进入水中已冲净身体痕迹。",
      "進入水中已沖淨身體痕跡。"},
+    /* SetVoicePackFemale */
+    {"Female Voice Pack",
+     "Pack Voix Féminine",
+     "Weibliches Stimmpaket",
+     "Pacchetto Voce Femminile",
+     "Paquete de Voz Femenina",
+     "Pacote de Voz Feminina",
+     "Pakiet Głosu (Kobieta)",
+     "Голосовой пак (жен.)",
+     "여성 보이스 팩",
+     "女性ボイスパック",
+     "女性语音包",
+     "女性語音包"},
+    /* SetVoicePackMale */
+    {"Male Voice Pack",
+     "Pack Voix Masculine",
+     "Männliches Stimmpaket",
+     "Pacchetto Voce Maschile",
+     "Paquete de Voz Masculina",
+     "Pacote de Voz Masculina",
+     "Pakiet Głosu (Mężczyzna)",
+     "Голосовой пак (муж.)",
+     "남성 보이스 팩",
+     "男性ボイスパック",
+     "男性语音包",
+     "男性語音包"},
+    /* SetFemaleVoiceVolume */
+    {"Female Voice Volume",
+     "Volume Voix Féminines",
+     "Lautstärke Weibliche Stimmen",
+     "Volume Voci Femminili",
+     "Volumen Voces Femeninas",
+     "Volume Vozes Femininas",
+     "Głośność Głosów Kobiecych",
+     "Громкость женских голосов",
+     "여성 보이스 볼륨",
+     "女性ボイス音量",
+     "女性语音音量",
+     "女性語音音量"},
+    /* SetMaleVoiceVolume */
+    {"Male Voice Volume",
+     "Volume Voix Masculines",
+     "Lautstärke Männliche Stimmen",
+     "Volume Voci Maschili",
+     "Volumen Voces Masculinas",
+     "Volume Vozes Masculinas",
+     "Głośność Głosów Męskich",
+     "Громкость мужских голосов",
+     "남성 보이스 볼륨",
+     "男性ボイス音量",
+     "男性语音音量",
+     "男性語音音量"},
+    /* ActorsRowVoiceVol */
+    {"Voice Volume",
+     "Volume de la voix",
+     "Stimmlautstärke",
+     "Volume voce",
+     "Volumen de voz",
+     "Volume da voz",
+     "Głośność głosu",
+     "Громкость голоса",
+     "보이스 볼륨",
+     "ボイス音量",
+     "语音音量",
+     "語音音量"},
+    /* ActorsRowErection */
+    {"Erection",
+     "Érection",
+     "Erektion",
+     "Erezione",
+     "Erección",
+     "Ereção",
+     "Erekcja",
+     "Эрекция",
+     "발기 상태",
+     "勃起状態",
+     "勃起状态",
+     "勃起狀態"},
+    /* SetAudioLipSync */
+    {"Audio Mouth Lip-Sync",
+     "Synchro Labiale Audio",
+     "Audio-Lippensynchronisation",
+     "Lip-Sync Audio Bocca",
+     "Sincronización Labial Audio",
+     "Sincronia Labial de Áudio",
+     "Synchronizacja Ust z Audio",
+     "Липсинк рта по аудио",
+     "오디오 입술 싱크",
+     "音声リップシンク",
+     "音频嘴部口型同步",
+     "音訊嘴部口型同步"},
+    /* SetLipSyncStrength */
+    {"Lip-Sync Strength",
+     "Intensité Synchro Labiale",
+     "Lippensync-Stärke",
+     "Intensità Lip-Sync",
+     "Intensidad de Lip-Sync",
+     "Intensidade da Sincronia Labial",
+     "Siła Synchronizacji Ust",
+     "Сила липсинка рта",
+     "립싱크 강도",
+     "リップシンク強度",
+     "口型同步强度",
+     "口型同步強度"},
+    /* SlotHeadgear */
+    {"Headgear / Glasses",
+     "Chapeau / Lunettes",
+     "Kopfbedeckung / Brille",
+     "Copricapo / Occhiali",
+     "Sombrero / Gafas",
+     "Chapéu / Óculos",
+     "Nakrycie głowy / Okulary",
+     "Голова / Очки",
+     "모자 / 안경",
+     "帽子 / メガネ",
+     "头饰 / 眼镜",
+     "頭飾 / 眼鏡"},
+    /* SlotOuterUpper */
+    {"Outerwear (Jacket/Vest)",
+     "Vêtement ext. (Veste)",
+     "Oberbekleidung (Jacke)",
+     "Capospalla (Giacca)",
+     "Abrigo / Chaqueta",
+     "Casaco / Jaqueta",
+     "Odzież wierzchnia",
+     "Верхняя одежда",
+     "겉옷 (재킷/조끼)",
+     "アウター (ジャケット)",
+     "外套 / 马甲",
+     "外套 / 背心"},
+    /* SlotHands */
+    {"Gloves / Hands",
+     "Gants / Mains",
+     "Handschuhe",
+     "Guanti / Mani",
+     "Guantes / Manos",
+     "Luvas / Mãos",
+     "Rękawiczki",
+     "Перчатки",
+     "장갑",
+     "手袋",
+     "手套",
+     "手套"},
+    /* SlotBodyGear */
+    {"Belts / Holsters",
+     "Ceintures / Étuis",
+     "Gürtel / Holster",
+     "Cinture / Fondine",
+     "Cinturones / Fundas",
+     "Cintos / Coldres",
+     "Paski / Kabury",
+     "Ремни / Снаряжение",
+     "벨트 / 홀스터",
+     "ベルト / ホルスター",
+     "腰带 / 装备",
+     "腰帶 / 裝備"},
+    /* SlotMidUpper */
+    {"Shirt / Top",
+     "Chemise / Haut",
+     "Hemd / Oberteil",
+     "Maglia / Top",
+     "Camisa / Top",
+     "Camisa / Blusa",
+     "Koszula / Top",
+     "Футболка / Рубашка",
+     "셔츠 / 상의",
+     "シャツ / トップス",
+     "上衣 / 衬衫",
+     "上衣 / 襯衫"},
+    /* SlotMidLower */
+    {"Pants / Shorts",
+     "Pantalon / Short",
+     "Hose / Shorts",
+     "Pantaloni / Shorts",
+     "Pantalones / Shorts",
+     "Calças / Shorts",
+     "Spodnie / Szorty",
+     "Штаны / Шорты",
+     "바지 / 반바지",
+     "ズボン / ショートパンツ",
+     "裤子 / 短裤",
+     "褲子 / 短褲"},
+    /* SlotShoes */
+    {"Shoes / Boots",
+     "Chaussures / Bottes",
+     "Schuhe / Stiefel",
+     "Scarpe / Stivali",
+     "Zapatos / Botas",
+     "Sapatos / Botas",
+     "Buty / Kozaki",
+     "Обувь",
+     "신발 / 부츠",
+     "靴 / ブーツ",
+     "鞋子 / 靴子",
+     "鞋子 / 靴子"},
+    /* SlotSocks */
+    {"Socks",
+     "Chaussettes",
+     "Socken",
+     "Calzini",
+     "Calcetines",
+     "Meias",
+     "Skarpetki",
+     "Носки",
+     "양말",
+     "靴下",
+     "袜子",
+     "襪子"},
+    /* SlotUnderUpper */
+    {"Bra / Upper Underwear",
+     "Soutien-gorge",
+     "BH / Ober-Unterwäsche",
+     "Reggiseno",
+     "Sujetador",
+     "Sutiã",
+     "Biustonosz",
+     "Бельё (верх)",
+     "속옷 (상의)",
+     "下着 (上)",
+     "内衣 (上)",
+     "內衣 (上)"},
+    /* SlotUnderLower */
+    {"Panties / Lower Underwear",
+     "Culotte / Sous-vêtement",
+     "Slip / Unterhose",
+     "Mutandine / Slip",
+     "Ropa interior (abajo)",
+     "Cueca / Calcinha",
+     "Bielizna (dół)",
+     "Бельё (низ)",
+     "속옷 (하의)",
+     "下着 (下)",
+     "内衣 (下)",
+     "內衣 (下)"},
 };
 
 static_assert(sizeof(kTable) / sizeof(kTable[0]) == kStrCount, "kTable row count mismatch");
@@ -3445,6 +3865,18 @@ inline const char* settingDesc(Str id) {
         case Str::SetClimaxSlowMo:
             return ru ? "Плавное кинематографичное замедление анимации на пике оргазма."
                       : "Subtle cinematic animation slow-motion during climax peak.";
+        case Str::SetAutoSpeedControl:
+            return ru ? "Автоматически повышает скорость сцены по фазам возбуждения до климакса (отключается в текущей сцене, если переключить вручную)."
+                      : "Automatically ramps scene speed across excitement phases up to climax (disabled for the current scene if you change speed manually).";
+        case Str::SetAutoNextStage:
+            return ru ? "Автоматически переходит к следующей стадии по ссылке Next после завершения текущей анимации (ручные Next/Back сохраняются)."
+                      : "Automatically follows the existing Next link when the current stage finishes playing (manual Next/Back controls remain active).";
+        case Str::SetAutoNextLoops:
+            return ru ? "Сколько полных циклов проигрывается текущая стадия перед автоматическим переходом на Next."
+                      : "Number of full animation loops to play on the current stage before Auto-Next advances.";
+        case Str::SetTransitionBlend:
+            return ru ? "Длительность плавного смешивания поз (smoothstep SLERP) при переключении стадий (0.0с — мгновенно)."
+                      : "Smoothstep pose crossfade duration when switching animation stages (0.0s = instant switch).";
         case Str::SetAutoPullout:
             return ru ? "В авто-режиме сам переходит на финиш снаружи перед оргазмом."
                       : "In Auto-Mode, automatically switches to a pullout finish near climax.";
@@ -3463,6 +3895,24 @@ inline const char* settingDesc(Str id) {
         case Str::SetAutoEyeContact:
             return ru ? "Актёры сами смотрят друг другу в глаза (и в камеру в режиме POV)."
                       : "Actors automatically make eye contact (and look at you in POV).";
+        case Str::SetVoicePackFemale:
+            return ru ? "Выбор женского голосового пака (папки в OStimGTA\\sounds\\voices\\<Имя>)."
+                      : "Select female voice addon pack (drop WAV folders into OStimGTA\\sounds\\voices\\<Name>).";
+        case Str::SetVoicePackMale:
+            return ru ? "Выбор мужского голосового пака (папки в OStimGTA\\sounds\\voices\\<Имя>)."
+                      : "Select male voice addon pack (drop WAV folders into OStimGTA\\sounds\\voices\\<Name>).";
+        case Str::SetFemaleVoiceVolume:
+            return ru ? "Общая громкость женских голосов (перекрывается индивидуальной настройкой в «Персонажи сцены»)."
+                      : "Global female voice volume (overridden by per-actor volume in Scene Characters).";
+        case Str::SetMaleVoiceVolume:
+            return ru ? "Общая громкость мужских голосов (перекрывается индивидуальной настройкой в «Персонажи сцены»)."
+                      : "Global male voice volume (overridden by per-actor volume in Scene Characters).";
+        case Str::SetAudioLipSync:
+            return ru ? "Синхронизирует движение челюсти и губ актёров с реальной звуковой волной голоса."
+                      : "Syncs actor jaw and lip movement in real time to the playing vocal audio waveform.";
+        case Str::SetLipSyncStrength:
+            return ru ? "Множитель амплитуды открытия рта и артикуляции губ при аудио-липсинке."
+                      : "Multiplier for mouth opening and lip articulation driven by vocal audio lip-sync.";
         case Str::SetFreeCamOrbit:
             return ru ? "Свободная камера крутится вокруг сцены вместо свободного полёта (Tab — перекл.)."
                       : "FreeCam orbits around the scene instead of free-fly (Tab toggles).";
@@ -3496,6 +3946,39 @@ inline const char* settingDesc(Str id) {
         case Str::SetCumStrength:
             return ru ? "Интенсивность и масштаб эффектов и следов OCum (1.0x = норма)."
                       : "Scale and intensity multiplier for OCum particle jets and stains.";
+        case Str::SetCumJetIntensity:
+            return ru ? "Напор, скорость, дальность и объём баллистической струи OCum (1.0x = норма)."
+                      : "Ballistic pressure, velocity, reach, and volume of OCum ejaculation jets.";
+        case Str::SetCumSprayHeight:
+            return ru ? "Направление струи ниже (−) или выше (+) естественного. 0° = как в оригинале."
+                      : "Aims the spray lower (-) or higher (+) than the natural direction. 0 = original.";
+        case Str::SetCumSpraySide:
+            return ru ? "Направление струи влево (−) или вправо (+). 0° = прямо."
+                      : "Aims the spray left (-) or right (+). 0 = straight ahead.";
+        case Str::SetCumSprayWidth:
+            return ru ? "Разброс направлений между выстрелами. 0° = узкая струя, 45° = максимально широкая."
+                      : "Spreads bursts in different directions. 0 = narrow, 45 = widest.";
+        case Str::SetCumColorRed:
+            return ru ? "Доля красного в цвете. 100% = как в оригинале. Действует сразу."
+                      : "Red share of the fluid colour. 100% = original. Changes at once.";
+        case Str::SetCumColorGreen:
+            return ru ? "Доля зелёного в цвете. 100% = как в оригинале. Действует сразу."
+                      : "Green share of the fluid colour. 100% = original. Changes at once.";
+        case Str::SetCumColorBlue:
+            return ru ? "Доля синего в цвете. Меньше = кремовее. 100% = как в оригинале."
+                      : "Blue share of the fluid colour. Lower = creamier. 100% = original.";
+        case Str::SetCumOpacity:
+            return ru ? "Меньше = прозрачнее, больше = плотнее. 100% = как в оригинале."
+                      : "Lower = clearer, higher = more solid. 100% = original.";
+        case Str::SetCumThickness:
+            return ru ? "Насколько широкой и выпуклой выглядит жидкость. 100% = как в оригинале."
+                      : "How wide, raised and rounded the fluid is. 100% = original.";
+        case Str::SetCumViscosity:
+            return ru ? "Больше = гуще: течёт медленнее, капает позже. 100% = как в оригинале."
+                      : "Higher = thicker: runs slower and drips later. 100% = original.";
+        case Str::SetCumSpurtCount:
+            return ru ? "Количество выстрелов за оргазм (Авто = по силе OCum, или 1..15 вручную)."
+                      : "Number of ejaculation spurts per climax (Auto = by OCum intensity, or 1..15).";
         case Str::SetCumDuration:
             return ru ? "Через сколько секунд следы высыхают сами (в воде смываются сразу)."
                       : "Seconds before stains dry naturally (entering water washes them instantly).";
@@ -3520,6 +4003,54 @@ inline const char* settingDesc(Str id) {
         case Str::SetInflationDuration:
             return ru ? "Время плавного возврата живота к исходной форме актёра после оргазма."
                       : "Seconds for belly inflation to deflate smoothly back to the actor's baseline.";
+        case Str::SetGamepadEnabled:
+            return ru ? "Включает/отключает встроенную поддержку геймпада (XInput / PlayStation через ViceHook)."
+                      : "Enable or disable built-in controller support (XInput / PlayStation via ViceHook).";
+        case Str::SetGamepadStickSens:
+            return ru ? "Чувствительность правого стика в свободной камере и режиме от первого лица (POV)."
+                      : "Right-stick look sensitivity in FreeCam and First-Person POV modes.";
+        case Str::SetGamepadDeadzone:
+            return ru ? "Множитель мёртвой зоны стиков (увеличьте, если стики слегка дрейфуют)."
+                      : "Analog stick deadzone multiplier (increase slightly if your sticks drift).";
+        case Str::SetGamepadInvertY:
+            return ru ? "Инвертировать вертикальную ось правого стика в FreeCam и POV."
+                      : "Invert right-stick vertical look axis in FreeCam and First-Person POV.";
+        case Str::SetGamepadMenuChord:
+            return ru ? "Комбинация кнопок для открытия меню OStim (удержание 1 с вне сцены запускает соло)."
+                      : "Controller chord to open the OStim menu (hold 1s out of scene to start solo).";
+        case Str::SetGamepadEndScene:
+            return ru ? "Кнопка или комбинация для завершения активной сцены (Off = только через меню)."
+                      : "Controller chord or hold to end the active scene (Off = end via menu only).";
+        case Str::SetGamepadBindSpeed:
+            return ru ? "Кнопки изменения скорости анимации (или шага кадра в стоп-кадре Фоторежима)."
+                      : "Buttons for animation speed down/up (or frame stepping while PhotoMode is frozen).";
+        case Str::SetGamepadBindAutoMode:
+            return ru ? "Кнопка геймпада для включения/выключения Авто-режима во время сцены."
+                      : "Controller button to toggle Auto-Mode during an active scene.";
+        case Str::SetGamepadBindPullout:
+            return ru ? "Кнопка геймпада для ручного оргазма / финала (Pullout) во время сцены."
+                      : "Controller button to trigger Pullout / Climax during an active scene.";
+        case Str::SetGamepadBindFreeCam:
+            return ru ? "Кнопка геймпада для переключения свободной камеры (FreeCam) во время сцены."
+                      : "Controller button to toggle FreeCam during an active scene.";
+        case Str::SetGamepadBindCineCam:
+            return ru ? "Кнопка геймпада для переключения кинокамеры Director и вида от первого лица (POV)."
+                      : "Controller button to cycle Cinematic Director and First-Person POV camera.";
+        case Str::SetGamepadBindSwapRoles:
+            return ru ? "Кнопка геймпада для смены ролей актёров во время сцены."
+                      : "Controller button to swap actor roles during an active scene.";
+        case Str::SetGamepadBindSearchMenu:
+            return ru ? "Кнопка геймпада для быстрого открытия браузера поиска сцен."
+                      : "Controller button to open the Scene Search Browser during an active scene.";
+        case Str::SetGamepadBindToggleHud:
+            return ru ? "Кнопка геймпада для скрытия/показа HUD во время сцены (по умолчанию выкл.)."
+                      : "Controller button to toggle the in-scene HUD overlay (Off by default).";
+        case Str::SetSuppressWanted:
+            return ru ? "Отключает розыск и реакцию полиции, пока активна сцена OStim (восстанавливается после выхода)."
+                      : "Suppresses wanted stars and police response while an OStim scene is active (restored on exit).";
+        case Str::SetGamepadQuickAlign:
+            return ru ? "Выравнивание стиками геймпада при закрытом меню OSD (VISF-стиль): Перекл. LB+R3 или Удерж. LB."
+                      : "Adjust alignment with controller sticks while OSD menu is closed (VISF-style): Toggle LB+R3 or Hold LB.";
         default:
             return nullptr;
     }

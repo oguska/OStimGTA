@@ -85,6 +85,7 @@ using LogFn = void (*)(const char*);
 
 struct Resolution {
     Decision decision         = Decision::Undecided;
+    bool     knownLayout      = false;  // true on KnownBuild OR patched-SizeOfImage 1.0.2.1 with intact .text RVAs
     uint32_t imageSize        = 0;
     uint32_t rva[kIdCount]    = {};  // 0 = unresolved
     Status   status[kIdCount] = {};
@@ -97,6 +98,11 @@ struct Resolution {
     }
     // The address, or 0 when any address of the feature is missing.
     uint32_t forFeature(FeatureId f, Id id) const { return featureOk(f) ? rva[id] : 0u; }
+    // True when the 1.0.2.1 .text/.data layout is verified (exact build OR same timestamp with matching core RVAs).
+    bool isKnownLayout() const {
+        return decision == Decision::KnownBuild ||
+               (decision == Decision::SignatureResolved && knownLayout);
+    }
 };
 inline Resolution g_resolution;
 
@@ -228,21 +234,76 @@ inline Decision resolve(uintptr_t base, bool allowUnknown, LogFn log) {
     r.imageSize = img.size;
     if (img.stamp == kKnownStamp && img.size == kKnownImageSize) {
         for (int i = 0; i < kIdCount; ++i) r.rva[i] = kEntries[i].knownRva;
-        r.decision = Decision::KnownBuild;
+        r.knownLayout = true;
+        r.decision    = Decision::KnownBuild;
         return r.decision;
     }
 
-    const bool cached = allowUnknown && loadCache(img, r);
+    // Same GTA VI 1.0.2.1 PE timestamp with a modified SizeOfImage (e.g. Tequila 0.7.2,
+    // Larp More Better, or repack/shim section patches): internal struct offsets still belong
+    // to 1.0.2.1, so signature resolution is safe to enable automatically as long as all core addresses match.
+    const bool knownStampPatched = (img.stamp == kKnownStamp);
+    const bool allow             = allowUnknown || knownStampPatched;
+
+    const bool cached = allow && loadCache(img, r);
     sigscan::Match m[kIdCount];
     if (!cached) scanTable(img, r, m);
-    logResolution(r, cached ? nullptr : m, allowUnknown, log);
-    if (!allowUnknown) {
+
+    // On a patched-SizeOfImage 1.0.2.1 build, check whether the .text layout is intact (all resolved
+    // core entries match their known 1.0.2.1 RVAs). If another mod/launcher detoured a function's
+    // prologue before OStimGTA scanned (NotFound on a Func entry), safely recover its known 1.0.2.1
+    // RVA when the known address starts with a valid detour (E9 / FF 25) or IntimateGate patch (31 C0 C3).
+    if (knownStampPatched) {
+        bool coreMatchesKnown = true;
+        int  coreMatchedCount = 0;
+        for (int i = 0; i < kFeatures[kCore].count; ++i) {
+            const Id id = kFeatures[kCore].ids[i];
+            if (r.rva[id] != 0) {
+                if (r.rva[id] != kEntries[id].knownRva) {
+                    coreMatchesKnown = false;
+                } else {
+                    ++coreMatchedCount;
+                }
+            }
+        }
+        if (coreMatchesKnown && coreMatchedCount >= 3) {
+            for (int i = 0; i < kIdCount; ++i) {
+                if (r.rva[i] != 0 || kEntries[i].kind != Kind::Func) continue;
+                const uint32_t krva = kEntries[i].knownRva;
+                if (krva == 0 || krva >= img.size || !img.inExec(krva)) continue;
+                uint8_t head[6] = {};
+                if (!sigscan::guardedCopy(head, img.base + krva, sizeof(head))) continue;
+                const bool isDetour = (head[0] == 0xE9) ||
+                                      (head[0] == 0xFF && head[1] == 0x25) ||
+                                      (i == IntimateGate && head[0] == 0x31 && head[1] == 0xC0 && head[2] == 0xC3);
+                if (isDetour) {
+                    r.rva[i]    = krva;
+                    r.status[i] = Status::Unique;
+                }
+            }
+            if (r.featureOk(kCore)) {
+                r.knownLayout = true;
+            }
+        }
+    }
+
+    logResolution(r, cached ? nullptr : m, allow, log);
+    if (!allow) {
         log("[OStimGTA] sig: unknown game build refused ([Compatibility] allowSignatureResolve=false)");
     } else if (!r.featureOk(kCore)) {
         log("[OStimGTA] sig: unknown game build refused: a required skeleton address is missing");
     } else {
         if (!cached) saveCache(img, r);
-        log("[OStimGTA] sig: WARNING: running on an unknown game build; struct offsets are NOT verified");
+        if (knownStampPatched) {
+            char msg[224];
+            std::snprintf(msg, sizeof(msg),
+                          "[OStimGTA] sig: GTA VI 1.0.2.1 timestamp matches with patched image size "
+                          "(0x%08X != 0x%08X); auto-resolved via signatures (knownLayout=%d)",
+                          img.size, kKnownImageSize, r.knownLayout ? 1 : 0);
+            log(msg);
+        } else {
+            log("[OStimGTA] sig: WARNING: running on an unknown game build; struct offsets are NOT verified");
+        }
         r.decision = Decision::SignatureResolved;
     }
     return r.decision;

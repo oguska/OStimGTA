@@ -303,7 +303,9 @@ inline int measureHeadGap(const JobView& v, int headBone, float& outGap) {
 // ============================================================================
 //  Callback
 // ============================================================================
-using OrigFn = uint64_t (*)(uintptr_t job);
+// On Linux PengVIn, __fastcall expands to __attribute__((ms_abi)) (see pengvin/compat/windows.h),
+// matching hooks::job_hook::JobWrapOrigFn so orig(job) passes `job` in RCX (Win64 ABI) instead of RDI.
+using OrigFn = uint64_t(__fastcall*)(uintptr_t job);
 
 inline void count(std::atomic<uint32_t>& c) { c.fetch_add(1u, std::memory_order_relaxed); }
 

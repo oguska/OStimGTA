@@ -80,13 +80,12 @@ struct ThreadCallbacks {
     std::function<void(Ped ped, float entityScale, float actorScale,
                        float sceneScale, float alignScale)>                        onSetScaleParams;
     std::function<void(Ped ped, float offX, float offY, float offZ, float yawRad)> onSetActorSceneTransform;
+    std::function<void(Ped ped, float fwdRad, float sideRad)>                     onSetActorTilt;
     std::function<void(const ActorFloorDef* floors, int count)>                    onUpdateHairFloors;
     std::function<bool(float& outMinZ)>                                            onQuerySceneMinBodyZ;
     std::function<void(Ped ped, const std::vector<SavedCharacterExpr>& exprs)>     onReapplyExprs;
     std::function<void(Ped ped)>                                                   onDeleteSpawnedPed;
     std::function<void(float playbackSpeed)>                                       onSetPlaybackSpeed;
-    std::function<void(int actorIdx, Ped ped, const std::string& actorName)>       onClimax;
-    std::function<void(const SceneNode* node)>                                     onNodeEntered;
 };
 
 enum class AutoModeStage : uint8_t {
@@ -121,8 +120,11 @@ struct ThreadActorState {
     float       stamina          = 1.0f;   // 1.0 = fresh, 0.15 = fatigued
     bool        hasExplicitLook  = false;  // true when scene JSON explicitly sets lookUp/Down/Left/Right
 
-    float            moanCooldown  = 2.0f;
-    bool             undressed     = false;
+    float            moanCooldown        = 2.0f;
+    float            voiceVolumeOverride = -1.0f;  // <0 = Default (use global gender volume), 0..1 = manual per-actor override
+    int8_t           erectionOverride    = 0;      // 0 = Auto (PPA), 1 = Force Erect, 2 = Force Flaccid
+    bool             undressed           = false;
+    bool             vsuAutoHold   = false;  // set on explicit redress so VSU doesn't immediately re-strip
     uint32_t         strippedMask  = 0;
     vsu::ActorVsuController vsu{};
     FemaleAppearance femaleApp{};
@@ -150,6 +152,8 @@ struct ThreadActorState {
     float       lastSceneOffY     = 0.0f;
     float       lastSceneOffZ     = 0.0f;
     float       lastSceneYawRad   = 0.0f;
+    float       lastTiltFwdDeg    = 0.0f;
+    float       lastTiltSideDeg   = 0.0f;
     bool        hasSceneTransform = false;
 
     // Per-actor animation tracking
@@ -180,7 +184,9 @@ struct ActorSnapshot {
     bool        isClimaxing   = false;
     bool        isAfterglow   = false;
     float       stamina       = 1.0f;
-    bool             undressed     = false;
+    bool             undressed           = false;
+    float            voiceVolumeOverride = -1.0f;  // <0 = Default (global gender volume), 0..1 = per-actor override
+    int8_t           erectionOverride    = 0;      // 0 = Auto (PPA), 1 = Force Erect, 2 = Force Flaccid
     uint8_t          vsuStage      = 0;
     ActorAlign       align{};
     int              effectiveSosBend = 0;
@@ -214,6 +220,8 @@ struct ThreadSnapshot {
     bool                       isTransition   = false;
     bool                       autoMode       = false;
     AutoModeStage              autoStage      = AutoModeStage::None;
+    Vector3                    sceneShiftWorld{};   // anchorPos_ - baseAnchorPos_ (meters)
+    float                      sceneShiftRotDeg = 0.0f;
     std::vector<ActorSnapshot> actors;
     std::vector<NavSnapshot>   navigations;
 };
@@ -286,45 +294,7 @@ public:
     AutoModeStage autoStage() const { return autoStage_; }
     int speedIndex() const { return speedIdx_; }
     int speedCount() const { return currentNode_ ? std::max(1, static_cast<int>(currentNode_->speeds.size())) : 1; }
-    float phaseSec() const { return phaseSec_; }
-    float playbackSpeed() const { return currentPlaybackSpeed(); }
     float sceneElapsedSec() const { return sceneElapsedSec_; }
-    int totalClimaxCount() const {
-        int total = 0;
-        for (const auto& a : actors_) total += a.climaxCount;
-        return total;
-    }
-    void setBackgroundMode(bool isBg, uint8_t groupId) {
-        isBackground_  = isBg;
-        threadGroupId_ = groupId;
-    }
-    bool    isBackgroundMode() const { return isBackground_; }
-    uint8_t threadGroupId() const { return threadGroupId_; }
-    bool    isInAftercareMode() const { return inAftercareMode_; }
-
-    // Smooth post-scene Aftercare transition (Block 5 #13)
-    void enterAftercareMode(const SceneNode* calmNode) {
-        if (!active_) return;
-        inAftercareMode_ = true;
-        autoMode_        = false;
-        autoStage_       = AutoModeStage::None;
-        nodeQueue_.clear();
-        for (auto& a : actors_) {
-            a.isClimaxing      = false;
-            a.climaxTimer      = 0.0f;
-            a.isAfterglow      = true;
-            a.afterglowTimer   = 30.0f;
-            a.afterglowStartMs = GetTickCount64();
-        }
-        if (calmNode && calmNode->hasAnimation && calmNode->actorCount() == actorCount()) {
-            enterNode(calmNode, true);
-        } else {
-            speedIdx_ = 0;
-            pushFacialUpdates();
-        }
-        publishSnapshot();
-    }
-
     float climaxDurationSec() const { return climaxDurationSec_; }
     float afterglowDurationSec() const { return 7.5f; }
     bool  edgingEnabled() const { return enableEdging_; }
@@ -392,8 +362,8 @@ public:
         defaultMale_                 = cfg.defaultMale;
         defaultFemale_.clamp();
         defaultMale_.clamp();
-        maleExcitementMult_          = std::clamp(cfg.maleExcitementMult, 0.1f, 5.0f);
-        femaleExcitementMult_        = std::clamp(cfg.femaleExcitementMult, 0.1f, 5.0f);
+        maleExcitementMult_          = std::clamp(cfg.maleExcitementMult, 0.0f, 5.0f);
+        femaleExcitementMult_        = std::clamp(cfg.femaleExcitementMult, 0.0f, 5.0f);
         excitementDecayRate_         = std::clamp(cfg.excitementDecayRate, 0.0f, 5.0f);
         postOrgasmExcitement_        = std::clamp(cfg.postOrgasmExcitement, 0.0f, 80.0f);
         climaxDurationSec_           = std::clamp(cfg.climaxDurationSec, 1.0f, 20.0f);
@@ -404,6 +374,8 @@ public:
         endOnPlayerOrgasm_           = cfg.endOnPlayerOrgasm;
         endOnAllOrgasm_              = cfg.endOnAllOrgasm;
         autoSpeedControl_            = cfg.autoSpeedControl;
+        autoNextStage_               = cfg.autoNextStage;
+        autoNextLoops_               = std::clamp(cfg.autoNextLoops, 1, 10);
         autoModeAnimDurationSec_     = std::clamp(cfg.autoModeAnimDurationSec, 5.0f, 90.0f);
         autoModeForeplayThreshold_   = std::clamp(cfg.autoModeForeplayThreshold, 10.0f, 90.0f);
         autoModeForeplayDurationSec_ = std::clamp(cfg.autoModeForeplayDurationSec, 4.0f, 90.0f);
@@ -411,6 +383,21 @@ public:
         autoModePulloutThreshold_    = std::clamp(cfg.autoModePulloutThreshold, 50.0f, 98.0f);
         moanIntervalScale_           = std::clamp(cfg.moanIntervalScale, 0.3f, 3.0f);
         enableStrokeFoley_           = cfg.enableStrokeFoley;
+    }
+
+    bool setActorVoiceVolume(int slotIndex, float vol) {
+        if (slotIndex < 0 || slotIndex >= static_cast<int>(actors_.size())) return false;
+        actors_[static_cast<size_t>(slotIndex)].voiceVolumeOverride =
+            (vol < 0.0f) ? -1.0f : std::clamp(vol, 0.0f, 1.0f);
+        return true;
+    }
+
+    bool setActorErectionOverride(int slotIndex, int8_t mode) {
+        if (slotIndex < 0 || slotIndex >= static_cast<int>(actors_.size())) return false;
+        const int m = ((static_cast<int>(mode) % 3) + 3) % 3;
+        actors_[static_cast<size_t>(slotIndex)].erectionOverride = static_cast<int8_t>(m);
+        publishSnapshot();
+        return true;
     }
 
     bool start(const std::vector<Ped>& peds,
@@ -476,6 +463,9 @@ public:
             anchorPos_            = furniture_.pos;
             anchorHeadingRad_     = furniture_.headingRad;
         }
+        baseAnchorPos_        = anchorPos_;
+        baseAnchorHeadingRad_ = anchorHeadingRad_;
+        sceneShiftRotDeg_     = 0.0f;
 
         // Resolve initial scene node
         const SceneNode* initial = startNode;
@@ -494,7 +484,6 @@ public:
         }
 
         active_              = true;
-        inAftercareMode_     = false;
         sceneElapsedSec_     = 0.0f;
         resetRolePermutations();
         autoMode_            = false;
@@ -509,7 +498,7 @@ public:
         resetNoDirtStats();
         nodeQueue_.clear();
 
-        if (!isBackground_) setSceneActiveEnv(true);
+        setSceneActiveEnv(true);
         enterNode(initial, false);
 
         // Optional undress immediately at scene start (if undressAtStart is enabled)
@@ -577,7 +566,7 @@ public:
                     if (redress && cb_.onRedress) {
                         cb_.onRedress(a.ped);
                     }
-                    unlockPedAfterScene(a, resetPositionOnEnd_);
+                    unlockPedAfterScene(a, resetPositionOnEnd_, furniture_);
                 }
             }
         }
@@ -586,7 +575,6 @@ public:
 
         active_             = false;
         paused_             = false;
-        inAftercareMode_    = false;
         sceneElapsedSec_    = 0.0f;
         currentNode_        = nullptr;
         rolePermIndex_      = 0;
@@ -603,10 +591,12 @@ public:
         actors_.clear();
         if (cb_.onUpdateHairFloors) cb_.onUpdateHairFloors(nullptr, 0);
         publishSnapshot();
-        if (!isBackground_) setSceneActiveEnv(false);
+        setSceneActiveEnv(false);
 
         if (cb_.onNotify) cb_.onNotify(i18n::tr(i18n::Str::MsgThreadSceneEnded));
     }
+
+    void setExternalSequenceActive(bool active) { externalSeqActive_ = active; }
 
     // Must be called every script fiber tick while active.
     void tick(float dtSec) {
@@ -689,7 +679,7 @@ public:
             a.animPhaseSec = actorNext;
         }
 
-        // 4. Transition queue progression
+        // 4. Transition queue & Automatic Next stage progression
         const float nodeDur = std::max(0.15f, sceneDurationSec_);
         if (currentNode_->isTransition) {
             if (phaseSec_ >= nodeDur) {
@@ -698,7 +688,18 @@ public:
         } else if (!nodeQueue_.empty() && phaseSec_ >= std::min(nodeDur, 0.45f)) {
             advanceTransitionQueue();
         } else if (phaseSec_ >= nodeDur) {
-            phaseSec_ = std::fmod(phaseSec_, nodeDur);
+            ++stageLoopCount_;
+            bool advanced = false;
+            if (autoNextStage_ && !externalSeqActive_ && !anyClimaxing() &&
+                stageLoopCount_ >= std::max(1, autoNextLoops_)) {
+                const int nextIdx = graph_->findAutoNextNavIndex(*currentNode_, actorCount());
+                if (nextIdx >= 0) {
+                    advanced = navigateOption(static_cast<size_t>(nextIdx));
+                }
+            }
+            if (!advanced) {
+                phaseSec_ = std::fmod(phaseSec_, nodeDur);
+            }
         }
 
         // 5. Rhythmic stroke peak foley (fallback when clip lacks explicit OStimPeak annotations)
@@ -707,6 +708,9 @@ public:
         // 6. Excitement, Climax & Voice Moans (may end scene if endOnPlayerOrgasm / endOnAllOrgasm)
         updateExcitementAndVocals(dtSec);
         if (!active_) return;
+
+        // 6a. Automatic speed progression across excitement phases up to climax
+        updateAutoSpeedByExcitement(dtSec);
 
         // 6b. VSU progressive staged undressing progression
         updateVsuProgression(dtSec);
@@ -733,6 +737,21 @@ public:
         enterNode(node, true);
         publishSnapshot();
         return true;
+    }
+
+    // One pass of the current scene in real seconds, live clip progress, and how often anyone has climaxed.
+    float sceneClipRealSec() const { return sceneDurationSec_ / std::max(0.05f, currentPlaybackSpeed()); }
+    float sceneClipElapsedRealSec() const { return phaseSec_ / std::max(0.05f, currentPlaybackSpeed()); }
+    float sceneClipProgress() const { return std::clamp(phaseSec_ / std::max(0.15f, sceneDurationSec_), 0.0f, 1.0f); }
+    int   stageLoopCount() const { return stageLoopCount_; }
+    int totalClimaxCount() const {
+        int n = 0;
+        for (const auto& a : actors_) n += a.climaxCount;
+        return n;
+    }
+    bool anyClimaxing() const {
+        for (const auto& a : actors_) if (a.isClimaxing) return true;
+        return false;
     }
 
     bool navigateTo(const SceneNode* dest) {
@@ -792,13 +811,28 @@ public:
         return true;
     }
 
-    void setSpeed(int idx) {
+    void setSpeedInternal(int idx, bool fromUser) {
         if (!active_ || !currentNode_ || currentNode_->speeds.empty()) return;
+        if (fromUser) {
+            userOverrodeSpeedThisScene_ = true;
+        }
         const int clamped = std::clamp(idx, 0, static_cast<int>(currentNode_->speeds.size()) - 1);
         if (clamped == speedIdx_) return;
         speedIdx_ = clamped;
         startAnimationsForCurrentSpeed(true);
         publishSnapshot();
+    }
+
+    void setSpeed(int idx) {
+        setSpeedInternal(idx, true);
+    }
+
+    // Drive an actor's excitement (0..99) from sequence playback without triggering spurious auto-climax.
+    void setActorExcitement(int actorIdx, float pct) {
+        if (!active_ || actorIdx < 0 || actorIdx >= static_cast<int>(actors_.size())) return;
+        ThreadActorState& a = actors_[static_cast<size_t>(actorIdx)];
+        if (a.isClimaxing || !std::isfinite(pct)) return;
+        a.excitement = std::clamp(pct, 0.0f, 99.0f);
     }
 
     void speedUp() {
@@ -828,7 +862,7 @@ public:
         publishSnapshot();
     }
 
-    bool triggerPullout() {
+    bool triggerPullout(bool allowIdleFallback = false) {
         if (!active_ || !currentNode_ || !graph_) return false;
 
         // 1. Explicit autoTransition "pullout"
@@ -839,26 +873,39 @@ public:
             }
         }
 
-        // 2. Search current navigations for pullout / masturbate / cum / return
-        for (size_t i = 0; i < currentNode_->navigations.size(); ++i) {
-            const NavOption& nav = currentNode_->navigations[i];
-            const std::string dLow = strutil::toLower(nav.destination + " " + nav.description);
-            if (dLow.find("pullout") != std::string::npos ||
-                dLow.find("jerk") != std::string::npos ||
-                dLow.find("cum") != std::string::npos ||
-                dLow.find("masturbat") != std::string::npos) {
-                if (navigateOption(i)) return true;
+        // 2. Search current navigations for pullout / masturbate / cum — ONLY if current node is NOT already an external/facial/jerk scene!
+        const std::string curLow = strutil::toLower(currentNode_->id + " " + currentNode_->displayName);
+        const bool alreadyExternal =
+            curLow.find("pullout") != std::string::npos ||
+            curLow.find("pull_out") != std::string::npos ||
+            curLow.find("jerk") != std::string::npos ||
+            curLow.find("facial") != std::string::npos ||
+            curLow.find("cumon") != std::string::npos ||
+            curLow.find("masturbat") != std::string::npos;
+        if (!alreadyExternal) {
+            for (size_t i = 0; i < currentNode_->navigations.size(); ++i) {
+                const NavOption& nav = currentNode_->navigations[i];
+                const std::string dLow = strutil::toLower(nav.destination + " " + nav.description);
+                if (dLow.find("pullout") != std::string::npos ||
+                    dLow.find("jerk") != std::string::npos ||
+                    dLow.find("cum") != std::string::npos ||
+                    dLow.find("masturbat") != std::string::npos) {
+                    if (navigateOption(i)) return true;
+                }
             }
         }
 
-        // 3. Fallback: return navigation (priority <= -1000) or random idle node
-        for (size_t i = 0; i < currentNode_->navigations.size(); ++i) {
-            if (currentNode_->navigations[i].priority <= -1000) {
-                if (navigateOption(i)) return true;
+        // 3. Optional fallback to return / random idle node (disabled by default so manual P
+        //    and AutoMode climax never abort to an idle standing pose without climaxing).
+        if (allowIdleFallback) {
+            for (size_t i = 0; i < currentNode_->navigations.size(); ++i) {
+                if (currentNode_->navigations[i].priority <= -1000) {
+                    if (navigateOption(i)) return true;
+                }
             }
-        }
-        if (const SceneNode* idle = graph_->getRandomStartNode(actorCount(), furniture_.type)) {
-            return changeNode(idle);
+            if (const SceneNode* idle = graph_->getRandomStartNode(actorCount(), furniture_.type)) {
+                return changeNode(idle);
+            }
         }
         return false;
     }
@@ -885,7 +932,10 @@ public:
                 auto scanHint = [&](const std::string& raw) {
                     const std::string lo = strutil::toLower(raw);
                     if (lo.find("pullout") != std::string::npos || lo.find("pull_out") != std::string::npos ||
-                        lo.find("cumon") != std::string::npos) isPullout = true;
+                        lo.find("cumon") != std::string::npos || lo.find("cum_on") != std::string::npos ||
+                        lo.find("ejaculation_on") != std::string::npos || lo.find("ejaculate on") != std::string::npos ||
+                        lo.find("cumshot") != std::string::npos || lo.find("bukkake") != std::string::npos ||
+                        lo.find("external") != std::string::npos) isPullout = true;
                     if (lo.find("facial") != std::string::npos || lo.find("onface") != std::string::npos ||
                         lo.find("cumface") != std::string::npos) isFacial = true;
                     if (lo.find("boobjob") != std::string::npos || lo.find("chest") != std::string::npos ||
@@ -934,9 +984,6 @@ public:
             char msgBuf[128];
             std::snprintf(msgBuf, sizeof(msgBuf), i18n::tr(i18n::Str::MsgThreadClimaxFmt), a.name.c_str());
             cb_.onNotify(msgBuf);
-        }
-        if (cb_.onClimax) {
-            cb_.onClimax(actorIdx, a.ped, a.name);
         }
 
         // Trigger climax auto-transition if enabled and current scene defines one for this actor
@@ -1001,9 +1048,12 @@ public:
 
     void setFurniture(const FurnitureSpot& spot) {
         if (!active_ || !spot.valid) return;
-        furniture_        = spot;
-        anchorPos_        = {spot.pos.x, spot.pos.y, spot.surfaceZ};
-        anchorHeadingRad_ = spot.headingRad;
+        furniture_            = spot;
+        anchorPos_            = {spot.pos.x, spot.pos.y, spot.surfaceZ};
+        anchorHeadingRad_     = spot.headingRad;
+        baseAnchorPos_        = anchorPos_;
+        baseAnchorHeadingRad_ = anchorHeadingRad_;
+        sceneShiftRotDeg_     = 0.0f;
 
         if (graph_ && currentNode_ &&
             !strutil::furnitureMatches(currentNode_->furnitureType, furniture_.type)) {
@@ -1044,6 +1094,53 @@ public:
         publishSnapshot();
     }
 
+    // Moves the entire scene (all actors together) in world space without disrupting animations or IK.
+    // Persists across pose transitions until the scene ends or furniture is changed.
+    void shiftSceneWorld(float worldDx, float worldDy, float worldDz, float dRotDeg) {
+        if (!active_ || !currentNode_) return;
+        if (!std::isfinite(worldDx + worldDy + worldDz + dRotDeg)) return;
+
+        const float newDx = std::clamp((anchorPos_.x - baseAnchorPos_.x) + worldDx, -50.0f, 50.0f);
+        const float newDy = std::clamp((anchorPos_.y - baseAnchorPos_.y) + worldDy, -50.0f, 50.0f);
+        const float newDz = std::clamp((anchorPos_.z - baseAnchorPos_.z) + worldDz, -20.0f, 20.0f);
+        anchorPos_.x = baseAnchorPos_.x + newDx;
+        anchorPos_.y = baseAnchorPos_.y + newDy;
+        anchorPos_.z = baseAnchorPos_.z + newDz;
+
+        if (std::fabs(dRotDeg) > 1e-4f) {
+            sceneShiftRotDeg_ += dRotDeg;
+            while (sceneShiftRotDeg_ >  180.0f) sceneShiftRotDeg_ -= 360.0f;
+            while (sceneShiftRotDeg_ < -180.0f) sceneShiftRotDeg_ += 360.0f;
+            anchorHeadingRad_ = baseAnchorHeadingRad_ + sceneShiftRotDeg_ * kDegToRad;
+        }
+
+        // Keep auto floor-lift from fighting an explicit manual vertical placement.
+        if (std::fabs(worldDz) > 1e-4f) {
+            autoFloorLocked_ = true;
+            autoFloorEasing_ = false;
+        }
+
+        hairFloorDirty_ = true;
+        applyAllActorTransforms();
+        holdAllActorBodySizes();
+        publishHairFloors();
+        publishSnapshot();
+    }
+
+    void resetScenePosition() {
+        if (!active_) return;
+        anchorPos_        = baseAnchorPos_;
+        anchorHeadingRad_ = baseAnchorHeadingRad_;
+        sceneShiftRotDeg_ = 0.0f;
+        hairFloorDirty_   = true;
+        if (currentNode_) {
+            applyAllActorTransforms();
+            holdAllActorBodySizes();
+            publishHairFloors();
+        }
+        publishSnapshot();
+    }
+
     int baseSosBendForActor(int actorIdx) const {
         int base = 0;
         if (currentNode_ && actorIdx >= 0 && actorIdx < static_cast<int>(currentNode_->actors.size())) {
@@ -1077,11 +1174,13 @@ public:
             if (!nat::doesEntityExist(a.ped)) continue;
             if (anyUndressed) {
                 a.undressed    = false;
+                a.vsuAutoHold  = true;
                 a.strippedMask = 0u;
                 a.vsu.reset();
                 if (cb_.onRedress) cb_.onRedress(a.ped);
             } else {
                 a.undressed         = true;
+                a.vsuAutoHold       = false;
                 a.strippedMask      = 0xFFFFFFFFu;
                 a.vsu.currentStage  = static_cast<uint8_t>(vsu::UndressStage::Nude);
                 a.vsu.pendingStage  = static_cast<uint8_t>(vsu::UndressStage::Nude);
@@ -1098,6 +1197,81 @@ public:
         if (cb_.onNotify) {
             cb_.onNotify(i18n::tr(anyUndressed ? i18n::Str::MsgThreadDressed : i18n::Str::MsgThreadUndressed));
         }
+    }
+
+    // Synchronizes actor thread state after manual per-slot toggling or preset application:
+    // pauses automatic VSU/annotation stripping (vsuAutoHold=true), cancels pending VSU timers,
+    // updates strippedMask & undressed so UI/erection/redress stay consistent, and re-verifies Z.
+    void syncActorManualUndress(int actorIdx, uint16_t wornSlotMask, uint16_t strippedSlotMask) {
+        if (!active_ || actorIdx < 0 || actorIdx >= static_cast<int>(actors_.size())) return;
+        ThreadActorState& a = actors_[static_cast<size_t>(actorIdx)];
+        a.vsuAutoHold       = true;
+        a.vsu.pendingStage  = a.vsu.currentStage;
+        a.vsu.stepDelaySec  = 0.0f;
+        a.vsu.introCueFired = false;
+
+        constexpr uint16_t kUpperMask =
+            vsu::slotBit(vsu::ClothSlot::OuterUpper) |
+            vsu::slotBit(vsu::ClothSlot::MidUpper) |
+            vsu::slotBit(vsu::ClothSlot::UnderUpper);
+        constexpr uint16_t kLowerMask =
+            vsu::slotBit(vsu::ClothSlot::MidLower) |
+            vsu::slotBit(vsu::ClothSlot::UnderLower);
+        constexpr uint16_t kMainBodyMask = kUpperMask | kLowerMask;
+
+        constexpr uint32_t kHeadBits  = (1u << (30 - 30)) | (1u << (31 - 30));
+        constexpr uint32_t kTorsoBits = (1u << (32 - 30)) | (1u << (56 - 30));
+        constexpr uint32_t kHandsBits = (1u << (33 - 30)) | (1u << (34 - 30));
+        constexpr uint32_t kFeetBits  = (1u << (37 - 30)) | (1u << (38 - 30));
+        constexpr uint32_t kLowerBits = (1u << (52 - 30)) | (1u << (53 - 30)) | (1u << (54 - 30));
+
+        uint32_t eqMask = 0u;
+        if (strippedSlotMask & vsu::slotBit(vsu::ClothSlot::Headgear)) eqMask |= kHeadBits;
+        if (strippedSlotMask & vsu::slotBit(vsu::ClothSlot::Hands))    eqMask |= kHandsBits;
+        if (strippedSlotMask & (vsu::slotBit(vsu::ClothSlot::Shoes) | vsu::slotBit(vsu::ClothSlot::Socks))) {
+            eqMask |= kFeetBits;
+        }
+        if ((strippedSlotMask & kUpperMask) != 0u && (wornSlotMask & kUpperMask) == 0u) eqMask |= kTorsoBits;
+        if ((strippedSlotMask & kLowerMask) != 0u && (wornSlotMask & kLowerMask) == 0u) eqMask |= kLowerBits;
+        if (strippedSlotMask != 0u && eqMask == 0u) {
+            // Ensure partial strips (e.g. shirt only while jacket/bra remains, or belt only)
+            // still mark the actor as partially stripped for redressAllActors().
+            eqMask = (1u << 31);
+        }
+
+        a.strippedMask = eqMask;
+        if (strippedSlotMask == 0u) {
+            a.undressed = false;
+            a.vsu.reset();
+        } else {
+            a.undressed = ((wornSlotMask & kMainBodyMask) == 0u);
+        }
+        if (!a.savedExprs.empty() && cb_.onReapplyExprs && nat::doesEntityExist(a.ped)) {
+            cb_.onReapplyExprs(a.ped, a.savedExprs);
+        }
+        a.hasAppliedPos = false;  // Re-verify Z on shoe / clothing height changes
+        publishSnapshot();
+    }
+
+    // Idempotent redress of all actors that are partially or fully undressed, holding VSU so
+    // auto-undress cannot immediately re-strip them (safe for delayed Aftercare redress as well).
+    void redressAllActors() {
+        if (!active_ || actors_.empty()) return;
+        bool anyChanged = false;
+        for (ThreadActorState& a : actors_) {
+            if (!nat::doesEntityExist(a.ped)) continue;
+            const bool wasStripped = a.undressed || a.strippedMask != 0u || a.vsu.currentStage > 0u;
+            a.undressed    = false;
+            a.vsuAutoHold  = true;
+            a.strippedMask = 0u;
+            a.vsu.reset();
+            if (wasStripped && cb_.onRedress) {
+                cb_.onRedress(a.ped);
+                a.hasAppliedPos = false;
+                anyChanged      = true;
+            }
+        }
+        if (anyChanged) publishSnapshot();
     }
 
     bool setActorAppearance(int slotIdx, const FemaleAppearance& f, const MaleAppearance& m, bool applyLive = true) {
@@ -1310,11 +1484,12 @@ public:
 
     struct NewCastActorSpec {
         Ped                             ped{};
-        bool                            spawnedByOStim = true;
+        bool                            spawnedByOStim      = true;
         std::string                     customName;
         FemaleAppearance                femaleApp{};
         MaleAppearance                  maleApp{};
         std::vector<SavedCharacterExpr> exprs;
+        float                           voiceVolumeOverride = -1.0f;
     };
 
     // Atomically replaces the entire active cast with newSpecs (1..kMaxActors).
@@ -1366,6 +1541,9 @@ public:
                 sp.ped, static_cast<int>(i), sp.spawnedByOStim, sp.customName,
                 &sp.femaleApp, &sp.maleApp, sp.exprs.empty() ? nullptr : &sp.exprs,
                 static_cast<int>(i) + 1, newSpecs.size());
+            st.voiceVolumeOverride = (sp.voiceVolumeOverride < 0.0f)
+                                         ? -1.0f
+                                         : std::clamp(sp.voiceVolumeOverride, 0.0f, 1.0f);
             // Restore original pre-scene position/heading if this ped was already in the scene
             for (const auto& old : oldActors) {
                 if (old.ped == sp.ped) {
@@ -1460,7 +1638,10 @@ private:
     std::string                   comboKey_;
     FurnitureSpot                 furniture_{};
     Vector3                       anchorPos_{};
-    float                         anchorHeadingRad_ = 0.0f;
+    float                         anchorHeadingRad_     = 0.0f;
+    Vector3                       baseAnchorPos_{};
+    float                         baseAnchorHeadingRad_ = 0.0f;
+    float                         sceneShiftRotDeg_     = 0.0f;
 
     const SceneNode*              currentNode_      = nullptr;
     std::deque<const SceneNode*>  nodeQueue_;
@@ -1468,9 +1649,6 @@ private:
     float                         phaseSec_         = 0.0f;
     float                         sceneDurationSec_ = 2.0f;
     float                         sceneElapsedSec_  = 0.0f;
-    bool                          isBackground_     = false;
-    uint8_t                       threadGroupId_    = 0;
-    bool                          inAftercareMode_  = false;
     std::string                   activeSoundKind_  = "none";
 
     bool                          autoMode_                    = false;
@@ -1506,6 +1684,13 @@ private:
     bool                          endOnPlayerOrgasm_           = false;
     bool                          endOnAllOrgasm_              = false;
     bool                          autoSpeedControl_            = true;
+    bool                          autoNextStage_               = false;
+    int                           autoNextLoops_               = 1;
+    int                           stageLoopCount_              = 0;
+    bool                          externalSeqActive_           = false;
+    bool                          userOverrodeSpeedThisScene_  = false;
+    float                         sceneEntryMaxExc_            = 0.0f;
+    float                         autoSpeedCooldownSec_        = 0.0f;
     float                         autoModeAnimDurationSec_     = 20.0f;
     float                         autoModeForeplayThreshold_   = 35.0f;
     float                         autoModeForeplayDurationSec_ = 16.0f;
@@ -1677,9 +1862,6 @@ private:
             }
             base = std::max(0.15f, base * strongestDilation);
         }
-        if (inAftercareMode_) {
-            base = std::max(0.15f, base * 0.62f);
-        }
         return base;
     }
 
@@ -1706,13 +1888,60 @@ private:
         nat::taskStandStill(ped, -1);
     }
 
-    static void unlockPedAfterScene(const ThreadActorState& a, bool resetPosition) {
+    static void unlockPedAfterScene(const ThreadActorState& a, bool resetPosition, const FurnitureSpot& furn) {
         // Restore ped to standing height at savedPos before re-enabling collision & gravity
         // (origBodySize has already been restored, so use original pre-scene originZOffset)
-        if (resetPosition) {
-            const Vector3 standCmd{a.savedPos.x, a.savedPos.y, a.savedPos.z - a.originZOffset};
-            nat::setEntityCoords(a.ped, standCmd, false, false, false, false, -1.0f);
-            nat::setEntityHeading(a.ped, a.savedHeading);
+        const std::string fType = strutil::canonicalFurniture(furn.type);
+        const bool usedFurniture = furn.valid && !fType.empty();
+
+        Vector3 targetPos = resetPosition
+                                ? Vector3{a.savedPos.x, a.savedPos.y, a.savedPos.z - a.originZOffset}
+                                : nat::getEntityCoords(a.ped);
+        bool needMove = resetPosition;
+
+        // Prevent the "invisible wall" trap after furniture scenes (e.g., safehouse couch/bed):
+        // if the exit position overlaps the furniture footprint (either because resetPosition==false
+        // or the player started the scene sitting/standing inside the couch bbox), step the ped
+        // onto a valid floor point outside the furniture before re-enabling entity collision.
+        if (usedFurniture) {
+            const float dx = targetPos.x - furn.pos.x;
+            const float dy = targetPos.y - furn.pos.y;
+            const float d2 = dx * dx + dy * dy;
+            constexpr float kMinClearDist = 1.15f;
+            if (d2 < kMinClearDist * kMinClearDist) {
+                float baseDx = -std::sin(furn.headingRad);
+                float baseDy =  std::cos(furn.headingRad);
+                if (d2 > 0.04f) {
+                    const float invLen = 1.0f / std::sqrt(d2);
+                    baseDx = dx * invLen;
+                    baseDy = dy * invLen;
+                }
+                const float dirs[4][2] = {
+                    { baseDx,  baseDy},
+                    {-baseDy,  baseDx},
+                    { baseDy, -baseDx},
+                    {-baseDx, -baseDy},
+                };
+                constexpr float kEscapeDist = 1.25f;
+                for (const auto& dir : dirs) {
+                    const float cx = furn.pos.x + dir[0] * kEscapeDist;
+                    const float cy = furn.pos.y + dir[1] * kEscapeDist;
+                    float gz = furn.pos.z;
+                    if (nat::getGroundZAndNormal({cx, cy, furn.surfaceZ + 1.2f}, gz) &&
+                        std::fabs(gz - furn.pos.z) <= 1.2f) {
+                        targetPos = {cx, cy, gz};
+                        needMove  = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (needMove) {
+            nat::setEntityCoords(a.ped, targetPos, false, false, false, false, -1.0f);
+            if (resetPosition) {
+                nat::setEntityHeading(a.ped, a.savedHeading);
+            }
         }
         nat::freezeEntityPosition(a.ped, false);
         nat::setEntityCollision(a.ped, true, true, false);
@@ -1723,7 +1952,9 @@ private:
         nat::setPedKeepTask(a.ped, false);
         nat::setPedCanUseAutoConversationLookat(a.ped, true);
         nat::hidePedWeaponForCutscene(a.ped, false);
-        nat::clearPedTasks(a.ped, true, true);
+        // Immediately abort infinite TASK_STAND_STILL(-1) so contextual game prompts
+        // (phone, safehouse sleep/bed, world interactions) are never left task-locked.
+        nat::clearPedTasksImmediately(a.ped, false, true);
         nat::setEntityVelocity(a.ped, {0.0f, 0.0f, 0.0f});
     }
 
@@ -1898,6 +2129,14 @@ private:
             actorOffRot = ao.rot;
         }
 
+        // Whole-body tilt first: it moves the root that onQueryActorRoot returns below
+        if (cb_.onSetActorTilt && (!a.hasSceneTransform || std::fabs(al.tiltFwdDeg - a.lastTiltFwdDeg) > 1e-3f ||
+                                   std::fabs(al.tiltSideDeg - a.lastTiltSideDeg) > 1e-3f)) {
+            cb_.onSetActorTilt(a.ped, al.tiltFwdDeg * kDegToRad, al.tiltSideDeg * kDegToRad);
+            a.lastTiltFwdDeg  = al.tiltFwdDeg;
+            a.lastTiltSideDeg = al.tiltSideDeg;
+        }
+
         // Unified 1:1 world placement: targetChar is already scaled & hip-pivot compensated;
         // subtract all 3 components of SKEL_ROOT bind translation so CPed aligns 1:1 with posed pelvis.
         float targetChar[3] = {0.0f, 0.0f, a.originZOffset};
@@ -2053,7 +2292,9 @@ private:
             return;
         }
         const std::string fType = strutil::canonicalFurniture(furniture_.type);
-        const bool isElevatedFurniture = furniture_.valid && !fType.empty() && fType != "wall";
+        const bool isElevatedFurniture = furniture_.valid &&
+                                 ((!fType.empty() && fType != "wall") ||
+                                  (furniture_.externalAnchor && furniture_.hasExplicitSurfaceZ));
         if (isElevatedFurniture) {
             autoFloorLiftZ_  = 0.0f;
             autoFloorLocked_ = true;
@@ -2119,7 +2360,9 @@ private:
         const std::string fType = strutil::canonicalFurniture(furniture_.type);
         // Elevated furniture (bed/bench/chair/table) uses calibrated surfaceZ so hair rests
         // on the furniture top instead of falling through to the ground below.
-        const bool isElevatedFurniture = furniture_.valid && !fType.empty() && fType != "wall";
+        const bool isElevatedFurniture = furniture_.valid &&
+                                 ((!fType.empty() && fType != "wall") ||
+                                  (furniture_.externalAnchor && furniture_.hasExplicitSurfaceZ));
 
         ActorFloorDef out[8]{};
         int outCount = 0;
@@ -2231,11 +2474,11 @@ private:
         for (const SceneActionRef& ref : currentNode_->actions) {
             const ActionDef* ad = graph_->findAction(ref.type);
             if (!ad) continue;
+            // Apply actor, target, and performer roles even when ref.target == ref.actor:
+            // self-actions (malemasturbation, femalemasturbation, etc.) put stimulation/moan/fullStrip on `target`!
             applyRole(ref.actor, ad->actor);
-            if (ref.target != ref.actor) applyRole(ref.target, ad->target);
-            if (ref.performer >= 0 && ref.performer != ref.actor && ref.performer != ref.target) {
-                applyRole(ref.performer, ad->performer);
-            }
+            if (ref.target >= 0) applyRole(ref.target, ad->target);
+            if (ref.performer >= 0) applyRole(ref.performer, ad->performer);
             if (activeSoundKind_ == "none" && ad->soundKind != "none") {
                 activeSoundKind_ = ad->soundKind;
             }
@@ -2432,6 +2675,7 @@ private:
                                          currentNode_->actors[static_cast<size_t>(i)].noStrip;
                     if (noStrip) continue;
                     ThreadActorState& a = actors_[static_cast<size_t>(i)];
+                    if (a.vsuAutoHold) continue;
                     const vsu::VsuSceneSignals sig = buildVsuSignals(
                         a, pendingStripMask[static_cast<size_t>(i)], pendingFullStrip[static_cast<size_t>(i)]);
                     const vsu::UndressStage desired = vsu::computeDesiredStage(vsuMode_, sig);
@@ -2450,6 +2694,7 @@ private:
                                          currentNode_->actors[static_cast<size_t>(i)].noStrip;
                     if (noStrip) continue;
                     ThreadActorState& a = actors_[static_cast<size_t>(i)];
+                    if (a.vsuAutoHold) continue;
                     const uint32_t reqMask  = pendingStripMask[static_cast<size_t>(i)];
                     const bool     wantFull = pendingFullStrip[static_cast<size_t>(i)] ||
                                               (!partialUndressing_ && reqMask != 0u);
@@ -2514,6 +2759,7 @@ private:
                                  currentNode_->actors[static_cast<size_t>(i)].noStrip;
             if (noStrip) continue;
             ThreadActorState& a = actors_[static_cast<size_t>(i)];
+            if (a.vsuAutoHold) continue;
             const vsu::VsuSceneSignals sig = buildVsuSignals(a);
             const vsu::UndressStage desired = vsu::computeDesiredStage(vsuMode_, sig);
             a.vsu.requestStage(desired, enableUndressAnim_, !enableUndressAnim_);
@@ -2556,10 +2802,19 @@ private:
 
     void enterNode(const SceneNode* node, bool crossfade) {
         if (!node) return;
-        currentNode_        = node;
-        speedIdx_           = node->defaultSpeed;
-        phaseSec_           = 0.0f;
-        strokeFoleyAccum_   = 0.0f;
+        currentNode_                = node;
+        const int maxSpdIdx         = std::max(0, static_cast<int>(node->speeds.size()) - 1);
+        speedIdx_                   = std::clamp(node->defaultSpeed, 0, maxSpdIdx);
+        userOverrodeSpeedThisScene_ = false;
+        autoSpeedCooldownSec_       = 2.0f;
+        float maxExcNow             = 0.0f;
+        for (const auto& a : actors_) {
+            maxExcNow = std::max(maxExcNow, a.excitement);
+        }
+        sceneEntryMaxExc_           = std::clamp(maxExcNow, 0.0f, 88.0f);
+        phaseSec_                   = 0.0f;
+        stageLoopCount_             = 0;
+        strokeFoleyAccum_           = 0.0f;
         holdAutoFloorLift();  // keep the previous stage's lift until the new stage has settled
         for (ThreadActorState& a : actors_) {
             a.sosOffset         = 0;
@@ -2580,9 +2835,6 @@ private:
         publishHairFloors();
         pushFacialUpdates();
         washActorsDirt("stage");
-        if (cb_.onNodeEntered) {
-            cb_.onNodeEntered(node);
-        }
     }
 
     // ---- "noDirt" option: keep scene actors clean ----
@@ -2619,8 +2871,8 @@ private:
             const float lvl = nat::getPedDirtLevel(ped);  // -1 = getter missing
             if (lvl > 0.02f) ++noDirtDirtyHits_;
             noDirtMaxLevel_ = std::max(noDirtMaxLevel_, lvl);
-            nat::clearPedEnvDirt(ped);
-            nat::clearPedBloodDamage(ped);
+            const bool resetPerschar = (lvl > 0.02f) || !noDirtLoggedOn_ || sceneEnd;
+            nat::washPedDirtAndDecals(ped, resetPerschar);
             if (logNow && len + 24 < sizeof(lvls)) {
                 const int n = std::snprintf(lvls + len, sizeof(lvls) - len, " %d:%.2f%s",
                                             static_cast<int>(i), lvl, actors_[i].isPlayer ? "(player)" : "");
@@ -2629,15 +2881,16 @@ private:
         }
         ++noDirtWashes_;
         if (!logNow) return;
-        char logBuf[400];
+        char logBuf[440];
         if (!noDirtLoggedOn_) {
             noDirtLoggedOn_ = true;
             std::snprintf(logBuf, sizeof(logBuf),
-                          "[OStimGTA] NoDirt: on - natives envDirt=%d blood=%d dirtLevel=%d; first wash at %s, "
+                          "[OStimGTA] NoDirt: on - natives envDirt=%d blood=%d dirtLevel=%d perscharDirt=%d; first wash at %s, "
                           "then every stage, every 1 s and at scene end; dirt level before (actor:level):%s",
                           nativeExists(nid::CLEAR_PED_ENV_DIRT) ? 1 : 0,
                           nativeExists(nid::CLEAR_PED_BLOOD_DAMAGE) ? 1 : 0,
-                          nativeExists(nid::_GET_PED_DIRT_LEVEL) ? 1 : 0, why, lvls);
+                          nativeExists(nid::_GET_PED_DIRT_LEVEL) ? 1 : 0,
+                          nat::hasPerscharDirtNatives() ? 1 : 0, why, lvls);
         } else {
             std::snprintf(logBuf, sizeof(logBuf),
                           "[OStimGTA] NoDirt: %s - washes=%d, dirty-before-wash=%d, max dirt level=%.2f; "
@@ -2695,7 +2948,7 @@ private:
             return;
         }
         if (text == "OStimUndress") {
-            if (autoUndress_) {
+            if (autoUndress_ && !a.vsuAutoHold) {
                 a.undressed         = true;
                 a.strippedMask      = 0xFFFFFFFFu;
                 a.vsu.currentStage  = static_cast<uint8_t>(vsu::UndressStage::Nude);
@@ -2710,7 +2963,7 @@ private:
             return;
         }
         if (text.rfind("OStimUndressPartial.", 0) == 0) {
-            if (autoUndress_) {
+            if (autoUndress_ && !a.vsuAutoHold) {
                 const std::string arg = text.substr(20);
                 const uint32_t mask = static_cast<uint32_t>(std::strtoul(arg.c_str(), nullptr, 0));
                 if (!partialUndressing_) {
@@ -2733,6 +2986,7 @@ private:
         }
         if (text == "OStimRedress" || text.rfind("OStimRedressPartial.", 0) == 0) {
             a.undressed    = false;
+            a.vsuAutoHold  = true;
             a.strippedMask = 0;
             a.vsu.reset();
             if (cb_.onRedress) cb_.onRedress(a.ped);
@@ -2926,6 +3180,49 @@ private:
         }
     }
 
+    void updateAutoSpeedByExcitement(float dtSec) {
+        if (!autoSpeedControl_ || userOverrodeSpeedThisScene_) return;
+        if (!currentNode_ || currentNode_->isTransition) return;
+        const int nSpeeds = static_cast<int>(currentNode_->speeds.size());
+        if (nSpeeds <= 1) return;
+
+        float maxExc = 0.0f;
+        for (const auto& a : actors_) {
+            if (a.isClimaxing) return;
+            maxExc = std::max(maxExc, a.excitement);
+        }
+
+        if (autoSpeedCooldownSec_ > 0.0f) {
+            autoSpeedCooldownSec_ = std::max(0.0f, autoSpeedCooldownSec_ - dtSec);
+            return;
+        }
+
+        const int startIdx = std::clamp(currentNode_->defaultSpeed, 0, nSpeeds - 1);
+
+        // If excitement dropped below entry level (e.g. post-orgasm reset), rebase entry level
+        if (maxExc < sceneEntryMaxExc_ - 2.0f) {
+            sceneEntryMaxExc_ = std::clamp(maxExc, 0.0f, 88.0f);
+        }
+
+        const int steps = (nSpeeds - 1) - startIdx;
+        if (steps <= 0) return;
+
+        const float excStart = std::clamp(sceneEntryMaxExc_, 0.0f, 88.0f);
+        const float excEnd   = 95.0f;
+        const float progress = std::clamp((maxExc - excStart) / std::max(5.0f, excEnd - excStart), 0.0f, 1.0f);
+        const int   desired  = startIdx + std::clamp(
+                                              static_cast<int>(std::floor(progress * static_cast<float>(steps + 1))),
+                                              0, steps);
+
+        if (desired > speedIdx_) {
+            setSpeedInternal(speedIdx_ + 1, false);
+            autoSpeedCooldownSec_ = 2.0f;
+        } else if (desired < speedIdx_) {
+            setSpeedInternal(speedIdx_ - 1, false);
+            autoSpeedCooldownSec_ = 2.0f;
+        }
+    }
+
     void updateAutoMode(float dtSec) {
         if (!currentNode_ || !graph_ || currentNode_->isTransition) return;
 
@@ -2939,15 +3236,6 @@ private:
             avgExc += a.excitement;
         }
         if (!actors_.empty()) avgExc /= static_cast<float>(actors_.size());
-
-        // Adjust speed organically with excitement in Main stage
-        if (autoSpeedControl_ && autoStage_ == AutoModeStage::Main && currentNode_->speeds.size() > 1) {
-            const int nSpeeds = static_cast<int>(currentNode_->speeds.size());
-            const int desired = std::clamp(static_cast<int>(std::floor((maxExc / 95.0f) * nSpeeds)), 0, nSpeeds - 1);
-            if (desired > speedIdx_ && autoStageTimer_ > 5.0f) {
-                setSpeed(speedIdx_ + 1);
-            }
-        }
 
         if (autoNavTimer_ > 0.0f) return;
 
@@ -3030,8 +3318,14 @@ private:
         snap.playbackSpeed  = currentPlaybackSpeed();
         snap.phaseSec       = phaseSec_;
         snap.durationSec    = sceneDurationSec_;
-        snap.autoMode       = autoMode_;
-        snap.autoStage      = autoStage_;
+        snap.autoMode         = autoMode_;
+        snap.autoStage        = autoStage_;
+        snap.sceneShiftWorld  = {
+            anchorPos_.x - baseAnchorPos_.x,
+            anchorPos_.y - baseAnchorPos_.y,
+            anchorPos_.z - baseAnchorPos_.z
+        };
+        snap.sceneShiftRotDeg = sceneShiftRotDeg_;
 
         const std::vector<std::string> names = actorNamesList();
 
@@ -3085,7 +3379,9 @@ private:
             as.isClimaxing   = a.isClimaxing;
             as.isAfterglow   = a.isAfterglow;
             as.stamina       = a.stamina;
-            as.undressed     = a.undressed;
+            as.undressed           = a.undressed;
+            as.voiceVolumeOverride = a.voiceVolumeOverride;
+            as.erectionOverride    = a.erectionOverride;
             as.vsuStage      = static_cast<uint8_t>(a.vsu.currentStage);
             if (align_ && currentNode_) {
                 as.align = align_->get(comboKey_, currentNode_->id, i);

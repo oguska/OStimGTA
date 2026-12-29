@@ -244,8 +244,30 @@ struct alignas(64) ActorFaceSlot {
     std::atomic<uint32_t>  lastDofs{0};
 };
 
+// Lock-free per-actor 50 Hz audio lip-sync envelope buffer (written on script thread, read on pose thread).
+struct alignas(64) ActorLipSyncSlot {
+    static constexpr uint32_t kMaxFrames = 512u;
+    std::atomic<uint32_t> seq{0};
+    uint64_t              startMs     = 0;
+    float                 frameStepMs = 20.0f;
+    uint32_t              frameCount  = 0;
+    VocalKind             kind        = VocalKind::None;
+    bool                  muffled     = false;
+    uint8_t               speechiness = 0;  // 0=pure moan, 255=articulated speech/dirty talk
+    // Smooth carry-over from the previous overlapping vocal clip so a rapid moan interval
+    // never snaps the mouth shut for a fraction of a second while the new clip ramps up.
+    float                 carryAmp    = 0.0f;
+    float                 carryFunnel = 0.0f;
+    float                 carrySpeech = 0.0f;
+    uint8_t               amp[kMaxFrames]{};
+    uint8_t               funnel[kMaxFrames]{};
+};
+
 inline ActorFaceSlot          g_slots[kMaxActors];
+inline ActorLipSyncSlot       g_lipSync[kMaxActors];
 inline std::atomic<bool>      g_enabled{false};
+inline std::atomic<bool>      g_lipSyncEnabled{true};
+inline std::atomic<float>     g_lipSyncStrength{1.0f};
 inline std::atomic<int>       g_liveSlots{0};
 inline std::atomic<uint32_t>  g_faults{0};
 
@@ -296,6 +318,249 @@ inline void evalVocalPulse(const ActorFaceSlot& slot, uint64_t nowMs, float& out
         outEnv = smoothstep01(dtMs / attack);
     } else {
         outEnv = 1.0f - smoothstep01((dtMs - attack) / decay);
+    }
+}
+
+// Evaluates an ActorLipSyncSlot at `nowMs` (caller handles seqlock or owns writer thread).
+// Blends any overlapping previous clip's carry-over release curve with the new clip so rapid
+// consecutive moans never snap the mouth shut during leading silence or fade-in.
+inline bool evalLipSyncSlot(const ActorLipSyncSlot& ls,
+                            uint64_t nowMs,
+                            float& outAmp,
+                            float& outFunnel,
+                            float& outSpeech,
+                            VocalKind& outKind,
+                            bool& outMuffled) {
+    outAmp     = 0.0f;
+    outFunnel  = 0.0f;
+    outSpeech  = 0.0f;
+    outKind    = VocalKind::None;
+    outMuffled = false;
+
+    const uint64_t  startMs = ls.startMs;
+    const float     stepMs  = ls.frameStepMs;
+    const uint32_t  count   = ls.frameCount;
+    const VocalKind kind    = ls.kind;
+    const bool      muffled = ls.muffled;
+    const float     clipSp  = static_cast<float>(ls.speechiness) * (1.0f / 255.0f);
+    const float     cAmp    = ls.carryAmp;
+    const float     cFun    = ls.carryFunnel;
+    const float     cSp     = ls.carrySpeech;
+
+    if (startMs == 0 || count == 0 || stepMs < 1.0f || nowMs < startMs) {
+        return false;
+    }
+
+    const float elapsedMs  = static_cast<float>(nowMs - startMs);
+    const float totalMs    = static_cast<float>(count) * stepMs;
+    // Soft post-clip melt tail: ~1150ms for moans so the jaw relaxes naturally, ~120ms for speech.
+    const float tailMs     = 1150.0f * (1.0f - clipSp) + 120.0f * clipSp;
+    const float carryDurMs = (cAmp > 0.001f) ? (260.0f + 890.0f * (1.0f - cSp)) : 0.0f;
+    const float activeEnd  = std::max(totalMs + tailMs, carryDurMs);
+    if (elapsedMs >= activeEnd) {
+        return false;
+    }
+
+    float clipAmp = 0.0f;
+    float clipFun = 0.0f;
+    if (elapsedMs < totalMs + tailMs) {
+        const float    clampedMs = std::min(elapsedMs, std::max(0.0f, totalMs - 0.001f));
+        const float    fPos = clampedMs / stepMs;
+        const uint32_t idx0 = std::min<uint32_t>(static_cast<uint32_t>(fPos), count - 1u);
+        const uint32_t idx1 = std::min<uint32_t>(idx0 + 1u, count - 1u);
+        const float    frac = std::clamp(fPos - static_cast<float>(idx0), 0.0f, 1.0f);
+
+        const float a0 = static_cast<float>(ls.amp[idx0])    * (1.0f / 255.0f);
+        const float a1 = static_cast<float>(ls.amp[idx1])    * (1.0f / 255.0f);
+        const float u0 = static_cast<float>(ls.funnel[idx0]) * (1.0f / 255.0f);
+        const float u1 = static_cast<float>(ls.funnel[idx1]) * (1.0f / 255.0f);
+
+        clipAmp = a0 + (a1 - a0) * frac;
+        clipFun = u0 + (u1 - u0) * frac;
+
+        // Smooth edge fade-in; soft ease-out melt across post-clip tail
+        const float fadeInMs = 30.0f + 50.0f * (1.0f - clipSp);
+        if (elapsedMs < fadeInMs) {
+            clipAmp *= smoothstep01(elapsedMs / fadeInMs);
+        }
+        if (elapsedMs > totalMs && tailMs > 1.0f) {
+            const float tu = std::clamp((elapsedMs - totalMs) / tailMs, 0.0f, 1.0f);
+            clipAmp *= (1.0f - smoothstep01(tu)) * (1.0f - 0.35f * tu);
+        }
+    }
+
+    // Outgoing clip carry-over: gently continues relaxing from the previous clip's openness
+    // until the new clip's envelope rises above it (zero snap on short moan intervals).
+    float carryNow = 0.0f;
+    if (cAmp > 0.001f && elapsedMs < carryDurMs) {
+        const float cu = std::clamp(elapsedMs / carryDurMs, 0.0f, 1.0f);
+        carryNow = cAmp * (1.0f - smoothstep01(cu)) * (1.0f - 0.35f * cu);
+    }
+
+    float amp = clipAmp;
+    float fun = clipFun;
+    float sp  = clipSp;
+    if (carryNow > clipAmp) {
+        const float wNew   = std::clamp(clipAmp / std::max(carryNow, 1e-4f), 0.0f, 1.0f);
+        const float wCarry = 1.0f - 0.5f * wNew;
+        amp = carryNow;
+        fun = cFun * wCarry + clipFun * (1.0f - wCarry);
+        sp  = cSp  * wCarry + clipSp  * (1.0f - wCarry);
+    } else if (carryNow > 0.001f) {
+        const float wCarry = 0.5f * std::clamp(carryNow / std::max(clipAmp, 1e-4f), 0.0f, 1.0f);
+        amp = clipAmp;
+        fun = clipFun * (1.0f - wCarry) + cFun * wCarry;
+        sp  = clipSp  * (1.0f - wCarry) + cSp  * wCarry;
+    }
+
+    outAmp     = std::clamp(amp, 0.0f, 1.0f);
+    outFunnel  = std::clamp(fun, 0.0f, 1.0f);
+    outSpeech  = std::clamp(sp,  0.0f, 1.0f);
+    outKind    = kind;
+    outMuffled = muffled;
+    return true;
+}
+
+// Lock-free sampling of the active 50 Hz audio waveform envelope for `actorIdx`.
+// Returns true while an audio vocal clip is actively playing and lip-sync is enabled.
+inline bool sampleLipSync(int actorIdx,
+                          uint64_t nowMs,
+                          float& outAmp,
+                          float& outFunnel,
+                          float& outSpeech,
+                          VocalKind& outKind,
+                          bool& outMuffled) {
+    outAmp     = 0.0f;
+    outFunnel  = 0.0f;
+    outSpeech  = 0.0f;
+    outKind    = VocalKind::None;
+    outMuffled = false;
+    if (actorIdx < 0 || actorIdx >= kMaxActors) return false;
+    if (!g_lipSyncEnabled.load(std::memory_order_relaxed)) return false;
+
+    const ActorLipSyncSlot& ls = g_lipSync[actorIdx];
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        const uint32_t s0 = ls.seq.load(std::memory_order_acquire);
+        if ((s0 & 1u) != 0u) {
+            YieldProcessor();
+            continue;
+        }
+        float     a = 0.0f, f = 0.0f, sp = 0.0f;
+        VocalKind k = VocalKind::None;
+        bool      m = false;
+        const bool ok = evalLipSyncSlot(ls, nowMs, a, f, sp, k, m);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (ls.seq.load(std::memory_order_acquire) != s0) continue;
+
+        if (!ok) return false;
+        outAmp     = a;
+        outFunnel  = f;
+        outSpeech  = sp;
+        outKind    = k;
+        outMuffled = m;
+        return true;
+    }
+    return false;
+}
+
+// Applies real-time audio-driven mouth/jaw/lip articulation onto a resolved FacePose.
+// Distinguishes non-verbal moans (lipSpeech ~ 0: heavy relaxed jaw swell, passive sensual lips,
+// subtle upper-face limbic coupling, zero syllable chattering) from spoken dirty-talk lines
+// (lipSpeech ~ 1: crisp syllable-rate jaw cycling + distinct vowel shaping).
+inline void applyAudioLipSync(FacePose& pose,
+                              FaceMood mood,
+                              bool isFemale,
+                              float lipAmp,
+                              float lipFunnel,
+                              float lipSpeech,
+                              VocalKind kind,
+                              bool muffled,
+                              float strength) {
+    if (mood == FaceMood::OralFemaleGiver || mood == FaceMood::OralMaleGiver) return;
+    const float str = std::clamp(strength, 0.0f, 2.0f);
+    if (str <= 0.01f) return;
+
+    const float kissAtten = (mood == FaceMood::Kiss || kind == VocalKind::Kiss) ? 0.25f : 1.0f;
+    const float amp       = std::clamp(lipAmp * str * kissAtten, 0.0f, 1.25f);
+    const float openVow   = std::clamp(1.0f - lipFunnel, 0.0f, 1.0f);  // "ah" / gasp
+    const float roundVow  = std::clamp(lipFunnel, 0.0f, 1.0f);         // "oo" / "oh" / muffled
+    const float sp        = std::clamp(lipSpeech, 0.0f, 1.0f);
+    const float moanW     = 1.0f - sp;
+
+    if (muffled) {
+        // Muffled moans: constrained jaw, strong lip rounding/seal
+        const float mJaw = -std::clamp(0.05f + 0.14f * amp, 0.0f, 0.24f);
+        pose.jaw_y          = std::min(pose.jaw_y * 0.55f + mJaw * 0.45f, mJaw);
+        pose.lip_funnel     = std::clamp(std::max(pose.lip_funnel, 0.16f + 0.34f * amp), 0.0f, 0.72f);
+        pose.lip_pucker     = std::clamp(std::max(pose.lip_pucker, 0.10f + 0.20f * amp), 0.0f, 0.55f);
+        pose.lip_seal       = std::clamp(std::max(pose.lip_seal, 0.22f * (1.0f - 0.5f * amp)), 0.0f, 0.65f);
+        pose.upper_lip_part = std::clamp(pose.upper_lip_part * 0.6f + 0.10f * amp, 0.0f, 0.35f);
+        pose.lower_lip_part = std::clamp(pose.lower_lip_part * 0.6f + 0.09f * amp, 0.0f, 0.32f);
+        return;
+    }
+
+    // Release lip-bite & lip-seal cleanly while actively vocalizing
+    const float releaseMask = std::clamp(1.0f - amp * 1.35f, 0.0f, 1.0f);
+    pose.lip_bite *= releaseMask;
+    if (mood != FaceMood::Kiss) {
+        pose.lip_seal *= releaseMask;
+    }
+
+    // --- 1) Moan kinematics (non-verbal vocalization: sustained open jaw across short breaths, passive lips) ---
+    const bool  isClimax     = (kind == VocalKind::Climax || mood == FaceMood::Climax);
+    const float moanFloor    = isClimax ? 0.24f : 0.14f;
+    const float moanSpan     = isClimax ? 0.30f : 0.22f;
+    // Wide smooth ramp (0..0.36) so the final jaw relaxation glides closed without a sharp drop-off knee
+    const float moanPresence = smoothstep01(amp / 0.36f);
+    const float moanTarget   = -std::clamp(moanFloor * moanPresence + amp * moanSpan, 0.0f, 0.62f);
+    // Dominate mood's sinusoidal beat while moaning so the jaw stays steadily open instead of pumping up/down
+    const float moanJawW     = 0.80f * moanPresence;
+    const float moanJaw      = std::clamp(std::min(pose.jaw_y * (1.0f - moanJawW) + moanTarget * moanJawW, moanTarget * 0.85f), -0.68f, 0.0f);
+    const float moanUpLip    = std::clamp(std::max(pose.upper_lip_part, 0.10f * moanPresence + amp * 0.22f), 0.0f, 0.52f);
+    const float moanLoLip    = std::clamp(std::max(pose.lower_lip_part, 0.09f * moanPresence + amp * 0.19f), 0.0f, 0.48f);
+    const float moanFunnel  = std::clamp(pose.lip_funnel * 0.65f + amp * (0.11f + 0.09f * roundVow), 0.0f, 0.48f);
+    const float moanPucker  = std::clamp(pose.lip_pucker * 0.80f + amp * 0.03f * roundVow, 0.0f, 0.30f);
+    const float moanShapeA  = std::clamp(pose.mouth_shape_a * 0.65f + amp * 0.09f, 0.0f, 0.38f);
+    const float moanShapeB  = std::clamp(pose.mouth_shape_b * 0.65f + amp * 0.07f, 0.0f, 0.34f);
+    const float moanStrL    = pose.mouth_stretch_l;
+    const float moanStrR    = pose.mouth_stretch_r;
+
+    // --- 2) Speech kinematics (spoken dirty-talk lines: crisp syllable cycling + vowel articulation) ---
+    const float maxSpJaw    = (kind == VocalKind::Climax || mood == FaceMood::Climax) ? 0.56f : 0.42f;
+    const float vowelGain   = 0.70f + 0.30f * openVow;
+    const float spTarget    = -std::clamp(amp * maxSpJaw * vowelGain, 0.0f, 0.66f);
+    const float spBlendW    = (mood == FaceMood::Climax) ? 0.58f : 0.74f;
+    const float spJaw       = std::clamp(pose.jaw_y * (1.0f - spBlendW) + spTarget * spBlendW, -0.72f, 0.0f);
+    const float spPartDrive = amp * (0.34f + 0.20f * openVow);
+    const float spUpLip     = std::clamp(pose.upper_lip_part * 0.45f + spPartDrive, 0.0f, 0.65f);
+    const float spLoLip     = std::clamp(pose.lower_lip_part * 0.45f + spPartDrive * 0.92f, 0.0f, 0.60f);
+    const float spFunnel    = std::clamp(pose.lip_funnel * 0.45f + amp * (0.14f + 0.38f * roundVow), 0.0f, 0.72f);
+    const float spPucker    = std::clamp(pose.lip_pucker * 0.55f + amp * 0.22f * roundVow, 0.0f, 0.50f);
+    const float spShapeA    = std::clamp(pose.mouth_shape_a * 0.45f + amp * (0.14f + 0.24f * openVow), 0.0f, 0.55f);
+    const float spShapeB    = std::clamp(pose.mouth_shape_b * 0.45f + amp * (0.10f + 0.20f * roundVow), 0.0f, 0.48f);
+    const float spStrL      = std::clamp(pose.mouth_stretch_l + amp * 0.09f * openVow, 0.0f, 0.65f);
+    const float spStrR      = std::clamp(pose.mouth_stretch_r + amp * 0.09f * openVow, 0.0f, 0.65f);
+
+    // Blend smoothly between Moan and Speech models
+    auto mix = [sp](float m, float s) { return m + (s - m) * sp; };
+    pose.jaw_y           = mix(moanJaw,    spJaw);
+    pose.upper_lip_part  = mix(moanUpLip,  spUpLip);
+    pose.lower_lip_part  = mix(moanLoLip,  spLoLip);
+    pose.lip_funnel      = mix(moanFunnel, spFunnel);
+    pose.lip_pucker      = mix(moanPucker, spPucker);
+    pose.mouth_shape_a   = mix(moanShapeA, spShapeA);
+    pose.mouth_shape_b   = mix(moanShapeB, spShapeB);
+    pose.mouth_stretch_l = mix(moanStrL,   spStrL);
+    pose.mouth_stretch_r = mix(moanStrR,   spStrR);
+
+    // --- 3) Upper-face limbic coupling during moans (eyelids, brows, cheeks swell with the moan) ---
+    if (moanW > 0.05f && mood != FaceMood::Kiss && kind != VocalKind::Kiss) {
+        const float mDrive = std::clamp(amp * moanW, 0.0f, 1.0f);
+        pose.eye_lid      = std::clamp(pose.eye_lid - 0.14f * mDrive, -1.0f, 0.0f);
+        pose.eye_squint   = std::clamp(pose.eye_squint + 0.10f * mDrive, 0.0f, 0.85f);
+        pose.brow_inner   = std::clamp(pose.brow_inner + (isFemale ? 0.10f : -0.05f) * mDrive, -1.0f, 0.85f);
+        pose.cheek_lift   = std::clamp(pose.cheek_lift + 0.07f * mDrive, 0.0f, 0.70f);
+        pose.nose_tension = std::clamp(pose.nose_tension + 0.05f * mDrive, 0.0f, 0.55f);
     }
 }
 
@@ -756,18 +1021,33 @@ inline FacePose evalMoodPose(const ActorFaceParams& p,
     return pose;
 }
 
-inline FacePose evaluateActorPose(const ActorFaceSlot& slot, const ActorFaceParams& p, uint64_t nowMs) {
+inline FacePose evaluateActorPose(int actorIdx, const ActorFaceSlot& slot, const ActorFaceParams& p, uint64_t nowMs) {
     const float animT = (nowMs >= p.sceneStartMs)
                             ? (static_cast<float>(nowMs - p.sceneStartMs) * 0.001f)
                             : 0.0f;
-    float     vocalEnv  = 0.0f;
-    VocalKind vocalKind = VocalKind::None;
-    evalVocalPulse(slot, nowMs, vocalEnv, vocalKind);
+    float     vocalEnv   = 0.0f;
+    VocalKind vocalKind  = VocalKind::None;
+    float     lipAmp     = 0.0f;
+    float     lipFunnel  = 0.0f;
+    float     lipSpeech  = 0.0f;
+    VocalKind lipKind    = VocalKind::None;
+    bool      lipMuffled = false;
+    const bool hasLipSync = sampleLipSync(actorIdx, nowMs, lipAmp, lipFunnel, lipSpeech, lipKind, lipMuffled);
+    if (hasLipSync) {
+        vocalEnv  = lipAmp;
+        vocalKind = (lipKind != VocalKind::None) ? lipKind : VocalKind::Moan;
+    } else {
+        evalVocalPulse(slot, nowMs, vocalEnv, vocalKind);
+    }
 
     const float exprT = (nowMs >= p.exprMs) ? static_cast<float>(nowMs - p.exprMs) / kExprUpdateMs : 1.0f;
     const ExprLayer expr = ExprLayer::lerp(p.exprPrev, p.exprCur, exprT);
 
-    const FacePose target = evalMoodPose(p, p.curMood, p.curOralOpen, animT, vocalEnv, vocalKind, expr, nowMs);
+    const float lipStr = g_lipSyncStrength.load(std::memory_order_relaxed);
+    FacePose target = evalMoodPose(p, p.curMood, p.curOralOpen, animT, vocalEnv, vocalKind, expr, nowMs);
+    if (hasLipSync) {
+        applyAudioLipSync(target, p.curMood, p.isFemale, lipAmp, lipFunnel, lipSpeech, vocalKind, lipMuffled, lipStr);
+    }
     if (p.prevMood == p.curMood && std::fabs(p.prevOralOpen - p.curOralOpen) < 0.005f) {
         return target;
     }
@@ -776,7 +1056,10 @@ inline FacePose evaluateActorPose(const ActorFaceSlot& slot, const ActorFacePara
         return target;
     }
     const float alpha = smoothstep01(elapsedMs / kStageBlendMs);
-    const FacePose prev = evalMoodPose(p, p.prevMood, p.prevOralOpen, animT, vocalEnv, vocalKind, expr, nowMs);
+    FacePose prev = evalMoodPose(p, p.prevMood, p.prevOralOpen, animT, vocalEnv, vocalKind, expr, nowMs);
+    if (hasLipSync) {
+        applyAudioLipSync(prev, p.prevMood, p.isFemale, lipAmp, lipFunnel, lipSpeech, vocalKind, lipMuffled, lipStr);
+    }
     return FacePose::lerp(prev, target, alpha);
 }
 
@@ -927,7 +1210,7 @@ inline void dispatchExprProcessAll(uintptr_t frameProxy) {
         if (!ok) return;
 
         const uint64_t nowMs = GetTickCount64();
-        const FacePose pose  = evaluateActorPose(slot, snap, nowMs);
+        const FacePose pose  = evaluateActorPose(i, slot, snap, nowMs);
         const uint32_t dofs  = writeDofsToFrame(frameProxy, pose, 1.0f, snap.eyeGazeActive, snap.eyeYaw, snap.eyePitch);
         slot.hits.fetch_add(1, std::memory_order_relaxed);
         slot.lastDofs.store(dofs, std::memory_order_relaxed);
@@ -1047,11 +1330,82 @@ inline void updateActorSkelPtr(int actorIdx, uintptr_t skelObj) {
     }
 }
 
+inline void setLipSyncConfig(bool enabled, float strength) {
+    g_lipSyncEnabled.store(enabled, std::memory_order_release);
+    g_lipSyncStrength.store(std::clamp(std::isfinite(strength) ? strength : 1.0f, 0.2f, 2.0f),
+                            std::memory_order_release);
+}
+
 inline void onVocalTrigger(int actorIdx, VocalKind kind) {
     if (actorIdx < 0 || actorIdx >= kMaxActors || kind == VocalKind::None) return;
     ActorFaceSlot& slot = g_slots[actorIdx];
     slot.vocalKind.store(static_cast<uint8_t>(kind), std::memory_order_relaxed);
     slot.vocalStartMs.store(GetTickCount64(), std::memory_order_release);
+}
+
+// Publishes a 50 Hz audio lip-sync envelope into the lock-free slot for `actorIdx`.
+// `frameStrideBytes` allows passing either packed {amp, funnel} structs (stride=2) or parallel arrays.
+inline void onVocalAudioStart(int actorIdx,
+                              VocalKind kind,
+                              const uint8_t* ampData,
+                              const uint8_t* funnelData,
+                              size_t frameStrideBytes,
+                              uint32_t frameCount,
+                              float frameStepMs = 20.0f,
+                              bool muffled = false,
+                              uint8_t speechiness = 0,
+                              uint64_t nowMsOverride = 0) {
+    if (actorIdx < 0 || actorIdx >= kMaxActors) return;
+    if (!ampData || frameCount == 0 || frameStrideBytes == 0) return;
+    ActorLipSyncSlot& ls = g_lipSync[actorIdx];
+    const uint32_t n = std::min<uint32_t>(frameCount, ActorLipSyncSlot::kMaxFrames);
+    const uint64_t nowMs = (nowMsOverride != 0) ? nowMsOverride : GetTickCount64();
+
+    // Capture the outgoing clip's live openness before overwriting so rapid consecutive moans
+    // transition seamlessly without snapping the mouth shut during leading silence / fade-in.
+    float     prevAmp = 0.0f, prevFun = 0.0f, prevSp = 0.0f;
+    VocalKind prevKind = VocalKind::None;
+    bool      prevMuffled = false;
+    const bool hadPrev = evalLipSyncSlot(ls, nowMs, prevAmp, prevFun, prevSp, prevKind, prevMuffled);
+
+    const uint32_t s = ls.seq.load(std::memory_order_relaxed);
+    ls.seq.store(s + 1u, std::memory_order_release);
+    ls.startMs     = nowMs;
+    ls.frameStepMs = std::clamp(std::isfinite(frameStepMs) ? frameStepMs : 20.0f, 5.0f, 100.0f);
+    ls.frameCount  = n;
+    ls.kind        = kind;
+    ls.muffled     = muffled;
+    ls.speechiness = speechiness;
+    if (hadPrev && prevAmp > 0.005f) {
+        ls.carryAmp    = prevAmp;
+        ls.carryFunnel = prevFun;
+        ls.carrySpeech = prevSp;
+    } else {
+        ls.carryAmp    = 0.0f;
+        ls.carryFunnel = 0.0f;
+        ls.carrySpeech = 0.0f;
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        ls.amp[i]    = ampData[i * frameStrideBytes];
+        ls.funnel[i] = funnelData ? funnelData[i * frameStrideBytes] : 0u;
+    }
+    ls.seq.store(s + 2u, std::memory_order_release);
+}
+
+inline void clearActorLipSync(int actorIdx) {
+    if (actorIdx < 0 || actorIdx >= kMaxActors) return;
+    ActorLipSyncSlot& ls = g_lipSync[actorIdx];
+    const uint32_t s = ls.seq.load(std::memory_order_relaxed);
+    ls.seq.store(s + 1u, std::memory_order_release);
+    ls.startMs     = 0;
+    ls.frameCount  = 0;
+    ls.kind        = VocalKind::None;
+    ls.muffled     = false;
+    ls.speechiness = 0;
+    ls.carryAmp    = 0.0f;
+    ls.carryFunnel = 0.0f;
+    ls.carrySpeech = 0.0f;
+    ls.seq.store(s + 2u, std::memory_order_release);
 }
 
 inline void clearActor(int actorIdx) {
@@ -1061,6 +1415,7 @@ inline void clearActor(int actorIdx) {
     slot.state.compare_exchange_strong(exp, 2, std::memory_order_acq_rel);
     slot.vocalStartMs.store(0, std::memory_order_release);
     slot.vocalKind.store(0, std::memory_order_relaxed);
+    clearActorLipSync(actorIdx);
 }
 
 inline void clearAll() {
@@ -1077,6 +1432,7 @@ inline void resetHardForUnload() {
         g_slots[i].skelObj.store(0, std::memory_order_release);
         g_slots[i].vocalStartMs.store(0, std::memory_order_release);
         g_slots[i].vocalKind.store(0, std::memory_order_relaxed);
+        clearActorLipSync(i);
     }
 }
 
@@ -1357,6 +1713,23 @@ public:
 
     void onVocalTrigger(int actorIdx, face_driver::VocalKind kind) {
         face_driver::onVocalTrigger(actorIdx, kind);
+    }
+
+    void setLipSyncConfig(bool enabled, float strength) {
+        face_driver::setLipSyncConfig(enabled, strength);
+    }
+
+    void onVocalAudioStart(int actorIdx,
+                           face_driver::VocalKind kind,
+                           const uint8_t* ampData,
+                           const uint8_t* funnelData,
+                           size_t frameStrideBytes,
+                           uint32_t frameCount,
+                           float frameStepMs = 20.0f,
+                           bool muffled = false,
+                           uint8_t speechiness = 0) {
+        face_driver::onVocalAudioStart(actorIdx, kind, ampData, funnelData,
+                                       frameStrideBytes, frameCount, frameStepMs, muffled, speechiness);
     }
 
     void clearAll() {

@@ -40,6 +40,7 @@ constexpr uint64_t REQUEST_MODEL                         = 0x9DB903CF05D701C5ull
 constexpr uint64_t HAS_MODEL_LOADED                      = 0x622A2E49ED7C4747ull;
 constexpr uint64_t SET_MODEL_AS_NO_LONGER_NEEDED         = 0xD742B065B5269106ull;
 constexpr uint64_t DELETE_PED                            = 0x066C9A3A33F10EBFull;
+constexpr uint64_t SET_PED_AS_NO_LONGER_NEEDED           = 0xC9AB631CDA6A22BDull;
 constexpr uint64_t SET_ENTITY_AS_MISSION_ENTITY          = 0xF7D1A79123E63D77ull;
 constexpr uint64_t SET_ENTITY_AS_NO_LONGER_NEEDED        = 0xE9D4698BB68E2D07ull;
 
@@ -83,6 +84,9 @@ constexpr uint64_t GET_GAMEPLAY_CAM_FOV                  = 0x311391AF095691A5ull
 constexpr uint64_t GET_FINAL_RENDERED_CAM_COORD          = 0x13D4BE90ACAD1FDAull;
 constexpr uint64_t GET_FINAL_RENDERED_CAM_ROT            = 0x7A22D9359FD97A42ull;
 constexpr uint64_t GET_FINAL_RENDERED_CAM_FOV            = 0xE1AF7095FB508868ull;
+constexpr uint64_t GET_FINAL_RENDERED_CAM_NEAR_CLIP      = 0x5C1AA3DF0CD60C71ull;
+constexpr uint64_t GET_FINAL_RENDERED_CAM_FAR_CLIP       = 0x8F2AF5909D142522ull;
+constexpr uint64_t GET_SCREEN_ASPECT_RATIO               = 0xF9F0FE6C20641BA6ull;
 constexpr uint64_t SET_FOCUS_POS_AND_VEL                 = 0x99BABF1DDA091077ull;
 constexpr uint64_t CLEAR_FOCUS                           = 0x1B6C104179335083ull;
 constexpr uint64_t IS_CINEMATIC_CAM_RENDERING            = 0xCE552407408387F8ull;
@@ -91,7 +95,8 @@ constexpr uint64_t _TRIGGER_CINEMATIC_CAM_EXIT           = 0x2C3F3E766539A5C9ull
 constexpr uint64_t _CAM_SET_SCRIPTED_SCENE_MODE          = 0xB1C4929E3F0CECF8ull;
 constexpr uint64_t SET_CAM_MOTION_BLUR_STRENGTH          = 0x9BE7E061BA0276ECull;
 constexpr uint64_t _SET_CAM_FOCUS_DISTANCE               = 0xE48A98CDEE0CD449ull;
-constexpr uint64_t _SET_CAM_DOF_PARAMS                   = 0x0B0E404D1B486BA1ull;
+constexpr uint64_t _SET_CAM_DOF_PARAMS                   = 0x0B0E404D1B486BA1ull;  // CAMERA::_SET_CUSTOM_CAM_DOF_PARAMS (allocates/sets cam +0x280)
+constexpr uint64_t _CLEAR_CAM_DOF_PARAMS                 = 0x2CF00221E03938D8ull;  // CAMERA::_CLEAR_CAM_DOF_PARAMS (deletes & nulls cam +0x280)
 
 // ---- Studio Lighting, Clock & Interior Detection (verified vi-natives) ----
 constexpr uint64_t DRAW_LIGHT_WITH_RANGE                 = 0xF206D80B2D261FB3ull;
@@ -119,13 +124,22 @@ constexpr uint64_t _CLEAR_PLAYER_FACIAL_MOOD             = 0xCFD4D778F92C407Cull
 constexpr uint64_t CLEAR_FACIAL_IDLE_ANIM_OVERRIDE       = 0xE114E7D08D9DA933ull;
 constexpr uint64_t PLAY_FACIAL_ANIM                      = 0x5363FF121E19A357ull;
 
-// ---- Ped dirt / blood ("noDirt" option) ----
-// Source: _ref/vi-natives (PED/ClearPedEnvDirt.md, ClearPedBloodDamage.md, _GetPedDirtLevel.md)
-// and the ViceHook SDK natives.h; the two CLEAR_ ids are hash-proven (GTA V hash with its
-// 32-bit halves swapped and inverted). Every call is guarded by nativeExists.
+// ---- Ped dirt / blood ("noDirt" option & manual Clean/Wash Actors) ----
+// Source: _ref/vi-natives (PED/* & PERSCHAR/*, GTA VI 1.0.2.1 verified hashes).
+// Every call is guarded by nativeExists.
 constexpr uint64_t CLEAR_PED_ENV_DIRT                    = 0x597BAD5A9A7A26AAull;  // GTA V 0x6585D955A68452A5
 constexpr uint64_t CLEAR_PED_BLOOD_DAMAGE                = 0x5A5BA7E8701DD98Aull;  // GTA V 0x8FE22675A5A45817
 constexpr uint64_t _GET_PED_DIRT_LEVEL                   = 0xE9FD50E9639E69CCull;  // float 0 (clean) .. 2, read-only
+constexpr uint64_t CLEAR_PED_BLOOD_DAMAGE_BY_ZONE        = 0xABF7260BA91C4873ull;  // (Ped, zone=17 WholeBody)
+constexpr uint64_t CLEAR_PED_DAMAGE_DECAL_BY_ZONE_ALL    = 0x1033B5D5ADC38651ull;  // (Ped, zone=17, joaat("All")=0x45835226)
+constexpr uint64_t _CLEAR_PED_WEAR_DECALS_BY_ZONE        = 0xFDF5C2281251A7ECull;  // (Ped, zone=17 WholeBody)
+constexpr uint64_t _CLEAR_PED_OVERLAY_DAMAGE_BY_ZONE     = 0x778EAF02CB3EEEEBull;  // (Ped, zone=17 WholeBody)
+constexpr uint64_t _SET_OUTFIT_DIRT_LEVEL                = 0x93CA7214A2F6FBF2ull;  // (Ped, float 0..1)
+constexpr uint64_t _GET_PERSCHAR_INDEX_FROM_PED_INDEX    = 0xC2AFEF69CD5E1C47ull;  // (Ped) -> Entity (perschar)
+constexpr uint64_t _IS_PERSISTENT_CHARACTER_VALID        = 0x6ECCAA0C7FF20C03ull;  // (Entity) -> BOOL
+constexpr uint64_t _GET_PERSCHAR_INFO_HASH               = 0xE14D40F7F7B2B95Dull;  // (Entity) -> Hash (player_jason/player_lucia)
+constexpr uint64_t _SET_PERSCHAR_DIRT_INTENSITY          = 0x8F569CB89CA9B778ull;  // (Hash, float 0..1)
+constexpr uint64_t _RESET_PERSCHAR_DIRT                  = 0xB97DFBC724BFCF47ull;  // (Hash) -> removes peddirt zones/items only
 
 // ---- Localization ----
 constexpr uint64_t GET_CURRENT_LANGUAGE                  = 0x397CA033246E825Aull;
@@ -144,54 +158,73 @@ constexpr uint64_t swapInvertHash(uint64_t gtavHash) {
 }
 
 // Sweat & Wetness (OSweat / Wet Function)
+// Verified vi-natives GTA VI 1.0.2.1: SET_PED_SWEAT takes 0.0..1.0 (NOT GTA V's 0..100!)
+// and _CLEAR_PED_SWEAT (0xEBD9415696ACCF5C) zeroes the ped sweat component (+0x374) cleanly.
 constexpr uint64_t SET_PED_SWEAT_VI                      = swapInvertHash(0x27B0405F59637D1Full);
 constexpr uint64_t SET_PED_SWEAT_V                       = 0x27B0405F59637D1Full;
+constexpr uint64_t CLEAR_PED_SWEAT_VI                    = 0xEBD9415696ACCF5Cull;
 constexpr uint64_t SET_PED_WETNESS_HEIGHT_VI             = swapInvertHash(0x44CB6447D2571AA0ull);
 constexpr uint64_t SET_PED_WETNESS_HEIGHT_V              = 0x44CB6447D2571AA0ull;
 constexpr uint64_t SET_PED_WETNESS_THIS_FRAME_VI         = swapInvertHash(0xB5485E4907B53019ull);
 constexpr uint64_t SET_PED_WETNESS_THIS_FRAME_V          = 0xB5485E4907B53019ull;
 constexpr uint64_t CLEAR_PED_WETNESS_VI                  = swapInvertHash(0x9C720776DAA43E7Eull);
 constexpr uint64_t CLEAR_PED_WETNESS_V                   = 0x9C720776DAA43E7Eull;
-constexpr uint64_t IS_ENTITY_IN_WATER_VI                 = swapInvertHash(0xCFB0A0D8EDD145A3ull);
-constexpr uint64_t IS_ENTITY_IN_WATER_RDR                = 0xDDE5C125AC446723ull;
+constexpr uint64_t IS_ENTITY_IN_WATER_VI                 = 0x53BB98DC221A3EDAull;  // verified vi-natives (corroborated, swapInvert(rdr3))
+constexpr uint64_t IS_ENTITY_IN_WATER_RDR                = swapInvertHash(0xCFB0A0D8EDD145A3ull);
 
-// Particles (OCum PTFX bursts)
-constexpr uint64_t REQUEST_NAMED_PTFX_ASSET_VI           = swapInvertHash(0xB80D8756B4668AB6ull);
-constexpr uint64_t REQUEST_NAMED_PTFX_ASSET_RDR          = 0xF2B2353BBC0D4E8Full;
-constexpr uint64_t HAS_NAMED_PTFX_ASSET_LOADED_VI        = swapInvertHash(0x8702416E512EC454ull);
-constexpr uint64_t USE_PARTICLE_FX_ASSET_VI              = swapInvertHash(0x6C38AF3693A69A91ull);
-constexpr uint64_t SET_PTFX_NON_LOOPED_COLOUR_VI         = swapInvertHash(0x26143A59EF48B262ull);
-constexpr uint64_t SET_PTFX_NON_LOOPED_ALPHA_VI          = swapInvertHash(0x77168D722C58B2FCull);
-constexpr uint64_t START_PTFX_NON_LOOPED_AT_COORD_VI     = swapInvertHash(0x25129531F77B9ED3ull);
-constexpr uint64_t START_PTFX_NON_LOOPED_AT_COORD_RDR    = 0x2E80BF72EF7C87ACull;
+// Particles (OCum PTFX bursts — verified vi-natives GTA VI 1.0.2.1; asset & fx names take JOAAT Hash!)
+constexpr uint64_t REQUEST_NAMED_PTFX_ASSET_VI           = 0x43F2B1700D4DCAC4ull;  // corroborated (Hash)
+constexpr uint64_t REQUEST_NAMED_PTFX_ASSET_RDR          = swapInvertHash(0xB80D8756B4668AB6ull);
+constexpr uint64_t HAS_NAMED_PTFX_ASSET_LOADED_VI        = 0x6EC70A299A448D0Dull;  // inferred-medium (Hash)
+constexpr uint64_t USE_PARTICLE_FX_ASSET_VI              = 0x3DCB22ED5EF24F80ull;  // corroborated (Hash)
+constexpr uint64_t SET_PTFX_NON_LOOPED_COLOUR_VI         = 0x9A885CA49F47A412ull;  // corroborated (float, float, float)
+constexpr uint64_t SET_PTFX_NON_LOOPED_ALPHA_VI          = 0x58FD9315175CA6C7ull;  // corroborated (float)
+constexpr uint64_t START_PTFX_NON_LOOPED_AT_COORD_VI     = 0xAEF262DAD70A4BA1ull;  // _TRIGGER_PARTICLE_FX_NON_LOOPED_AT_COORD (11 cells)
+constexpr uint64_t START_PTFX_NON_LOOPED_AT_COORD_RDR    = swapInvertHash(0x25129531F77B9ED3ull);
+constexpr uint64_t START_PTFX_LOOPED_AT_COORD_VI         = 0x98DF1D7AC33CD18Cull;  // _START_PTFX_LOOPED_AT_COORD (11 cells -> handle)
+constexpr uint64_t STOP_PTFX_LOOPED_VI                   = 0xF774ECC4DD68F0C5ull;  // STOP_PARTICLE_FX_LOOPED (corroborated)
+constexpr uint64_t SET_PTFX_LOOPED_COLOUR_VI             = 0x9E39EF33DC678603ull;  // SET_PARTICLE_FX_LOOPED_COLOUR (corroborated)
+constexpr uint64_t SET_PTFX_LOOPED_ALPHA_VI              = 0xDCB08FAB77879189ull;  // SET_PARTICLE_FX_LOOPED_ALPHA (corroborated)
+constexpr uint64_t GET_ENTITY_BONE_INDEX_BY_NAME_VI      = 0x3893EDB145357016ull;  // corroborated (Entity, int boneNameHash -> int)
+constexpr uint64_t START_PTFX_LOOPED_ON_ENTITY_BONE_VI   = 0x4F8D9BFB6F7973B3ull;  // _START_PTFX_LOOPED_ON_ENTITY_BONE (14 cells -> handle)
+constexpr uint64_t START_PTFX_NON_LOOPED_ON_BONE_VI      = 0x57CE79C1E5D77DA6ull;  // _START_PARTICLE_FX_NON_LOOPED_ON_ENTITY_BONE (14 cells -> BOOL)
+constexpr uint64_t SET_PED_WETNESS_AMOUNT_VI             = 0x8F175D3406300A44ull;  // _SET_PED_WETNESS_AMOUNT (3 cells)
+constexpr uint64_t START_PED_WETNESS_EFFECT_VI           = 0x44AA727631184CF8ull;  // _START_PED_WETNESS_EFFECT (2 cells)
 
-// Decals & Blush Overlay (OCum decals + OBlush)
-constexpr uint64_t ADD_DECAL_VI                          = swapInvertHash(0xB302244A1839BDADull);
-constexpr uint64_t REMOVE_DECAL_VI                       = swapInvertHash(0xED3F346429CCD659ull);
+// Decals & Blush Overlay (OCum decals + OBlush — verified vi-natives where present)
+constexpr uint64_t ADD_DECAL_VI                          = 0xDB107A3FA834D989ull;  // hash-proven (20 cells: int, Vec3, Entity, Vec3, 8 floats, 5 BOOLs)
+constexpr uint64_t REMOVE_DECAL_VI                       = 0xD14F4477B658DFAAull;  // corroborated (int)
 constexpr uint64_t APPLY_PED_DAMAGE_DECAL_VI             = swapInvertHash(0x397C38AA7B4A5F83ull);
-constexpr uint64_t CLEAR_PED_DAMAGE_DECAL_BY_ZONE_VI     = swapInvertHash(0x523C79AEEFCC4A2Aull);
+constexpr uint64_t CLEAR_PED_DAMAGE_DECAL_BY_ZONE_VI     = 0x1033B5D5ADC38651ull;  // corroborated (Entity, int, Hash)
 constexpr uint64_t SET_PED_HEAD_OVERLAY_VI               = swapInvertHash(0x48F44967FA05CC1Eull);
 constexpr uint64_t SET_PED_HEAD_OVERLAY_COLOR_VI         = swapInvertHash(0x497BF74A7B9CB952ull);
-
-// ---- Living World / Block 5 Optional Natives (all strictly guarded by nativeExists) ----
-// Hash-proven GTA V -> GTA VI transform (swap 32-bit halves + bitwise NOT).
-constexpr uint64_t IS_ENTITY_A_VEHICLE                   = 0x591AA8A19538FFC0ull;  // GTA V 0x6AC7003FA6E5575E
-constexpr uint64_t IS_ENTITY_AN_OBJECT                   = 0xF05356B172973702ull;  // GTA V 0x8D68C8FD0FACA94E
-constexpr uint64_t APPLY_FORCE_TO_ENTITY                 = 0x9EC1D2E73A097416ull;  // GTA V 0xC5F68BE9613E2D18
-constexpr uint64_t ATTACH_ENTITY_TO_ENTITY               = 0x54F86920946442C7ull;  // GTA V 0x6B9BBD38AB0796DF
-constexpr uint64_t DETACH_ENTITY                         = 0x0F9EC0A269E53AB4ull;  // GTA V 0x961AC54BF0613F5D
-constexpr uint64_t DELETE_OBJECT                         = 0x199CB460AC61F51Cull;  // GTA V 0x539E0AE3E6634B9F
-constexpr uint64_t GET_VEHICLE_PED_IS_IN                 = 0x0165B8EC656EED5Full;  // GTA V 0x9A9112A0FE9A4713
 constexpr uint64_t GET_PED_BONE_INDEX                    = 0x41A551CEC0BD72F7ull;  // GTA V 0x3F428D08BE5AAE31
-constexpr uint64_t TASK_TURN_PED_TO_FACE_COORD           = 0xF53C7A8EE2256CF5ull;  // GTA V 0x1DDA930A0AC38571
-constexpr uint64_t TASK_SMART_FLEE_COORD                 = 0x163C9A2A6BA780E8ull;  // GTA V 0x94587F17E9C365D5
-constexpr uint64_t TASK_START_SCENARIO_IN_PLACE          = 0xA00FD426EBD5FDBDull;  // GTA V 0x142A02425FF02BD9
-constexpr uint64_t TASK_LOOK_AT_COORD                    = 0xA6B0868C905B99EDull;  // GTA V 0x6FA46612594F7973
-constexpr uint64_t PLAYER_ID                             = 0xFC2F1F29B079BB50ull;  // GTA V 0x4F8644AF03D0E0D6
-constexpr uint64_t GET_PLAYER_WANTED_LEVEL               = 0x73170ED21D71AB87ull;  // GTA V 0xE28E54788CE8F12D
-constexpr uint64_t SET_PLAYER_WANTED_LEVEL               = 0xB10825A4C600E639ull;  // GTA V 0x39FF19C64EF7DA5B
-constexpr uint64_t SET_PLAYER_WANTED_LEVEL_NOW           = 0x680032901F582E1Bull;  // GTA V 0xE0A7D1E497FFCD6F
-// (GET_INTERIOR_FROM_ENTITY & GET_CLOCK_HOURS defined above with verified vi-natives hashes)
+
+// ---- PAD / Control Suppression (used when OStim UI or FreeCam is active with gamepad) ----
+constexpr uint64_t DISABLE_ALL_CONTROL_ACTIONS_VI        = swapInvertHash(0x5F4B6931816E599Bull);
+constexpr uint64_t DISABLE_ALL_CONTROL_ACTIONS_V         = 0x5F4B6931816E599Bull;
+constexpr uint64_t DISABLE_CONTROL_ACTION_VI             = swapInvertHash(0xFE99B66D079CF6BCull);
+constexpr uint64_t DISABLE_CONTROL_ACTION_V              = 0xFE99B66D079CF6BCull;
+constexpr uint64_t SET_INPUT_EXCLUSIVE_VI                = 0x11D6124E121B891Aull;  // PAD::SET_INPUT_EXCLUSIVE (verified 1.0.2.1)
+
+// ---- HUD / Waypoint & 3D World Blip Suppression During Scenes (GTA VI 1.0.2.1 verified) ----
+constexpr uint64_t IS_WAYPOINT_ACTIVE                    = 0x3954A11BDFD4E440ull;  // HUD::IS_WAYPOINT_ACTIVE
+constexpr uint64_t GET_ACTIVE_WAYPOINT_COORDS            = 0x3C0878C4D64CF2F8ull;  // MAP::_GET_ACTIVE_WAYPOINT_COORDS
+constexpr uint64_t SET_WAYPOINT_OFF                      = 0xFDF2CBC60573BE17ull;  // MAP::SET_WAYPOINT_OFF
+constexpr uint64_t CLEAR_GPS_PLAYER_WAYPOINT             = 0xACE77ABDA781F87Aull;  // MAP::CLEAR_GPS_PLAYER_WAYPOINT
+constexpr uint64_t SET_NEW_WAYPOINT_AT_COORD             = 0x43D5F41AED047FF0ull;  // HUD::_SET_NEW_WAYPOINT_AT_COORD
+constexpr uint64_t BLIP_ADD_MODIFIER                     = 0x40E921D099D2C9B5ull;  // MAP::BLIP_ADD_MODIFIER
+constexpr uint64_t BLIP_REMOVE_MODIFIER                  = 0xC2873E904FA62842ull;  // MAP::BLIP_REMOVE_MODIFIER
+constexpr uint32_t kBlipModifierHiddenHash               = 0xB946AEF0u;            // joaat("blip_modifier_hidden")
+
+// ---- Wanted Level Suppression During Scenes (GTA VI 1.0.2.1 verified) ----
+constexpr uint64_t GET_PLAYER_INDEX                      = 0x26A8372BB81C7A4Full;  // PLAYER::GET_PLAYER_INDEX
+constexpr uint64_t GET_MAX_WANTED_LEVEL                  = 0x1D4867B52FB3052Eull;  // PLAYER::GET_MAX_WANTED_LEVEL
+constexpr uint64_t SET_MAX_WANTED_LEVEL                  = 0x11DC91E6D75B42D3ull;  // PLAYER::SET_MAX_WANTED_LEVEL
+constexpr uint64_t CLEAR_PLAYER_WANTED_LEVEL             = 0x6D738559B1B46693ull;  // PLAYER::CLEAR_PLAYER_WANTED_LEVEL
+constexpr uint64_t GET_PLAYER_WANTED_LEVEL               = 0xF6740262543ACD06ull;  // PLAYER::GET_PLAYER_WANTED_LEVEL
+constexpr uint64_t SET_DISABLE_PLAYER_WANTED_LEVEL       = 0xC6E004E4798B2EC7ull;  // PLAYER::_SET_DISABLE_PLAYER_WANTED_LEVEL
+constexpr uint64_t SET_POLICE_IGNORE_PLAYER              = 0x3CDC5451252F7504ull;  // PLAYER::SET_POLICE_IGNORE_PLAYER
 
 }  // namespace nid
 
@@ -364,6 +397,48 @@ inline void deletePed(Ped* ped) {
     if (ped && ped->valid() && nativeExists(nid::DELETE_PED)) {
         vh::invoke<void>(nid::DELETE_PED, reinterpret_cast<Any>(ped));
     }
+}
+inline void setPedAsNoLongerNeeded(Ped* ped) {
+    if (ped && ped->valid() && nativeExists(nid::SET_PED_AS_NO_LONGER_NEEDED)) {
+        vh::invoke<void>(nid::SET_PED_AS_NO_LONGER_NEEDED, reinterpret_cast<Any>(ped));
+    }
+}
+inline int getPlayerIndex() {
+    if (!nativeExists(nid::GET_PLAYER_INDEX)) return 0;
+    return vh::invoke<int>(nid::GET_PLAYER_INDEX);
+}
+inline int getMaxWantedLevel() {
+    if (!nativeExists(nid::GET_MAX_WANTED_LEVEL)) return 5;
+    return vh::invoke<int>(nid::GET_MAX_WANTED_LEVEL);
+}
+inline void setMaxWantedLevel(int maxLevel) {
+    if (nativeExists(nid::SET_MAX_WANTED_LEVEL)) {
+        vh::invoke<void>(nid::SET_MAX_WANTED_LEVEL, maxLevel);
+    }
+}
+inline void clearPlayerWantedLevel(Ped playerPed) {
+    if (!nativeExists(nid::CLEAR_PLAYER_WANTED_LEVEL)) return;
+    if (playerPed.valid()) {
+        vh::invoke<void>(nid::CLEAR_PLAYER_WANTED_LEVEL, playerPed);
+    }
+    // Dual-form safety: some 1.0.2.1 builds/hooks also accept player index
+    vh::invoke<void>(nid::CLEAR_PLAYER_WANTED_LEVEL, getPlayerIndex());
+}
+inline void setDisablePlayerWantedLevel(Ped playerPed, bool disable) {
+    if (!nativeExists(nid::SET_DISABLE_PLAYER_WANTED_LEVEL)) return;
+    const BOOL flag = disable ? TRUE : FALSE;
+    if (playerPed.valid()) {
+        vh::invoke<void>(nid::SET_DISABLE_PLAYER_WANTED_LEVEL, playerPed, flag);
+    }
+    vh::invoke<void>(nid::SET_DISABLE_PLAYER_WANTED_LEVEL, getPlayerIndex(), flag);
+}
+inline void setPoliceIgnorePlayer(Ped playerPed, bool ignore) {
+    if (!nativeExists(nid::SET_POLICE_IGNORE_PLAYER)) return;
+    const BOOL flag = ignore ? TRUE : FALSE;
+    if (playerPed.valid()) {
+        vh::invoke<void>(nid::SET_POLICE_IGNORE_PLAYER, playerPed, flag);
+    }
+    vh::invoke<void>(nid::SET_POLICE_IGNORE_PLAYER, getPlayerIndex(), flag);
 }
 inline void setEntityAsMissionEntity(Ped ent, bool p1, bool p2) {
     if (ent.valid() && nativeExists(nid::SET_ENTITY_AS_MISSION_ENTITY)) {
@@ -541,6 +616,39 @@ inline Vector3 getFinalRenderedCamRot(int rotOrder = 2) {
 inline float getFinalRenderedCamFov() {
     return vh::invoke<float>(nid::GET_FINAL_RENDERED_CAM_FOV);
 }
+inline float getFinalRenderedCamNearClip(float fallback = 0.15f) {
+    static bool s_faulted = false;
+    if (s_faulted || !nativeExists(nid::GET_FINAL_RENDERED_CAM_NEAR_CLIP)) return fallback;
+    __try {
+        const float v = vh::invoke<float>(nid::GET_FINAL_RENDERED_CAM_NEAR_CLIP);
+        return (std::isfinite(v) && v >= 0.005f && v <= 5.0f) ? v : fallback;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        s_faulted = true;
+        return fallback;
+    }
+}
+inline float getFinalRenderedCamFarClip(float fallback = 10000.0f) {
+    static bool s_faulted = false;
+    if (s_faulted || !nativeExists(nid::GET_FINAL_RENDERED_CAM_FAR_CLIP)) return fallback;
+    __try {
+        const float v = vh::invoke<float>(nid::GET_FINAL_RENDERED_CAM_FAR_CLIP);
+        return (std::isfinite(v) && v >= 50.0f && v <= 100000.0f) ? v : fallback;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        s_faulted = true;
+        return fallback;
+    }
+}
+inline float getScreenAspectRatio(float fallback = 16.0f / 9.0f) {
+    static bool s_faulted = false;
+    if (s_faulted || !nativeExists(nid::GET_SCREEN_ASPECT_RATIO)) return fallback;
+    __try {
+        const float v = vh::invoke<float>(nid::GET_SCREEN_ASPECT_RATIO);
+        return (std::isfinite(v) && v >= 0.5f && v <= 5.0f) ? v : fallback;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        s_faulted = true;
+        return fallback;
+    }
+}
 inline void setFocusPosAndVel(Vector3 pos, Vector3 vel = {}) {
     vh::invoke<void>(nid::SET_FOCUS_POS_AND_VEL, pos, vel);
 }
@@ -566,12 +674,12 @@ inline void setScriptedSceneMode(bool enable) {
     }
 }
 inline void setCamMotionBlurStrength(Cam cam, float strength) {
-    if (cam == 0 || !std::isfinite(strength) || !nativeExists(nid::SET_CAM_MOTION_BLUR_STRENGTH)) return;
+    if (cam <= 0 || !std::isfinite(strength) || !nativeExists(nid::SET_CAM_MOTION_BLUR_STRENGTH)) return;
     vh::invoke<void>(nid::SET_CAM_MOTION_BLUR_STRENGTH, cam, std::clamp(strength, 0.0f, 1.0f));
 }
 inline bool setCamFocusDistanceSafe(Cam cam, float distMeters) {
     static bool s_faulted = false;
-    if (s_faulted || cam == 0 || !std::isfinite(distMeters) || !nativeExists(nid::_SET_CAM_FOCUS_DISTANCE)) {
+    if (s_faulted || cam <= 0 || !std::isfinite(distMeters) || !nativeExists(nid::_SET_CAM_FOCUS_DISTANCE)) {
         return false;
     }
     __try {
@@ -606,7 +714,7 @@ inline bool setCamDofParamsSafe(Cam cam,
                                 float strength,
                                 bool shallowMode) {
     static bool s_faulted = false;
-    if (s_faulted || cam == 0 || !nativeExists(nid::_SET_CAM_DOF_PARAMS)) return false;
+    if (s_faulted || cam <= 0 || !nativeExists(nid::_SET_CAM_DOF_PARAMS)) return false;
     if (!std::isfinite(nearOutOfFocus + nearInFocus + farInFocus + farOutOfFocus + strength)) return false;
     alignas(16) CamDofParamsBlock blk{};
     blk.nearInFocusPlane = packScriptFloat(std::max(0.05f, nearInFocus));
@@ -617,6 +725,18 @@ inline bool setCamDofParamsSafe(Cam cam,
     blk.shallowMode      = shallowMode ? 1ull : 0ull;
     __try {
         vh::invoke<void>(nid::_SET_CAM_DOF_PARAMS, cam, reinterpret_cast<Any>(&blk));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        s_faulted = true;
+        return false;
+    }
+}
+// Deletes & nulls the custom DoF block at cam +0x280 (verified GTA VI 1.0.2.1 CAMERA::_CLEAR_CAM_DOF_PARAMS).
+inline bool clearCamDofParamsSafe(Cam cam) {
+    static bool s_faulted = false;
+    if (s_faulted || cam <= 0 || !nativeExists(nid::_CLEAR_CAM_DOF_PARAMS)) return false;
+    __try {
+        vh::invoke<void>(nid::_CLEAR_CAM_DOF_PARAMS, cam);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         s_faulted = true;
@@ -795,11 +915,10 @@ inline void playFacialAnim(Ped ped, uint32_t clipHash, uint32_t dictHash = 0) {
     }
 }
 
-// ---- Ped dirt / blood ("noDirt" option; script fiber only) ----
-// Deliberately NOT used: CLEAR_PED_DECORATIONS / CLEAR_PED_DAMAGE_DECAL_BY_ZONE / overlay & wear
-// decal clears (may take tattoos, makeup or other overlays), CLEAR_PED_WETNESS / _CLEAR_PED_SWEAT
-// (wet / sweaty look is wanted), _RESET_PERSCHAR_DIRT (rewrites Lucia/Jason's saved dirt state and
-// collection items, which could interfere with the undress/anatomy MetaPed items).
+// ---- Ped dirt / blood ("noDirt" option & manual Clean/Wash Actors; script fiber only) ----
+// Deliberately NOT used: CLEAR_PED_DECORATIONS (would strip tattoos/makeup).
+// `_RESET_PERSCHAR_DIRT` only removes `peddirt` zone decals and `peddirt` collection items (verified via
+// _ref/vi-natives: never touches clothing, anatomy, or `slotid_tattoo` MetaPed items).
 inline bool clearPedEnvDirt(Ped ped) {
     if (!ped.valid() || !nativeExists(nid::CLEAR_PED_ENV_DIRT)) return false;
     vh::invoke<void>(nid::CLEAR_PED_ENV_DIRT, ped);
@@ -809,6 +928,60 @@ inline bool clearPedBloodDamage(Ped ped) {
     if (!ped.valid() || !nativeExists(nid::CLEAR_PED_BLOOD_DAMAGE)) return false;
     vh::invoke<void>(nid::CLEAR_PED_BLOOD_DAMAGE, ped);
     return true;
+}
+inline bool hasPerscharDirtNatives() {
+    return nativeExists(nid::_GET_PERSCHAR_INDEX_FROM_PED_INDEX) &&
+           nativeExists(nid::_IS_PERSISTENT_CHARACTER_VALID) &&
+           nativeExists(nid::_GET_PERSCHAR_INFO_HASH) &&
+           (nativeExists(nid::_RESET_PERSCHAR_DIRT) || nativeExists(nid::_SET_PERSCHAR_DIRT_INTENSITY));
+}
+inline bool washPedDirtAndDecals(Ped ped, bool resetPerschar) {
+    if (!ped.valid()) return false;
+    bool any = false;
+    any |= clearPedEnvDirt(ped);
+    any |= clearPedBloodDamage(ped);
+    constexpr int kZoneWholeBody = 17;
+    constexpr int kDecalHashAll  = 0x45835226;  // joaat("All")
+    if (nativeExists(nid::CLEAR_PED_BLOOD_DAMAGE_BY_ZONE)) {
+        vh::invoke<void>(nid::CLEAR_PED_BLOOD_DAMAGE_BY_ZONE, ped, kZoneWholeBody);
+        any = true;
+    }
+    if (nativeExists(nid::CLEAR_PED_DAMAGE_DECAL_BY_ZONE_ALL)) {
+        vh::invoke<void>(nid::CLEAR_PED_DAMAGE_DECAL_BY_ZONE_ALL, ped, kZoneWholeBody, kDecalHashAll);
+        any = true;
+    }
+    if (nativeExists(nid::_CLEAR_PED_WEAR_DECALS_BY_ZONE)) {
+        vh::invoke<void>(nid::_CLEAR_PED_WEAR_DECALS_BY_ZONE, ped, kZoneWholeBody);
+        any = true;
+    }
+    if (nativeExists(nid::_CLEAR_PED_OVERLAY_DAMAGE_BY_ZONE)) {
+        vh::invoke<void>(nid::_CLEAR_PED_OVERLAY_DAMAGE_BY_ZONE, ped, kZoneWholeBody);
+        any = true;
+    }
+    if (nativeExists(nid::_SET_OUTFIT_DIRT_LEVEL)) {
+        vh::invoke<void>(nid::_SET_OUTFIT_DIRT_LEVEL, ped, 0.0f);
+        any = true;
+    }
+    if (resetPerschar &&
+        nativeExists(nid::_GET_PERSCHAR_INDEX_FROM_PED_INDEX) &&
+        nativeExists(nid::_IS_PERSISTENT_CHARACTER_VALID) &&
+        nativeExists(nid::_GET_PERSCHAR_INFO_HASH)) {
+        const Entity pc = vh::invoke<Entity>(nid::_GET_PERSCHAR_INDEX_FROM_PED_INDEX, ped);
+        if (pc.valid() && vh::invoke<int>(nid::_IS_PERSISTENT_CHARACTER_VALID, pc) != 0) {
+            const int infoHash = vh::invoke<int>(nid::_GET_PERSCHAR_INFO_HASH, pc);
+            if (infoHash != 0) {
+                if (nativeExists(nid::_SET_PERSCHAR_DIRT_INTENSITY)) {
+                    vh::invoke<void>(nid::_SET_PERSCHAR_DIRT_INTENSITY, infoHash, 0.0f);
+                    any = true;
+                }
+                if (nativeExists(nid::_RESET_PERSCHAR_DIRT)) {
+                    vh::invoke<void>(nid::_RESET_PERSCHAR_DIRT, infoHash);
+                    any = true;
+                }
+            }
+        }
+    }
+    return any;
 }
 // Returns -1.0f when the native is missing or the value is not finite.
 inline float getPedDirtLevel(Ped ped) {
@@ -849,12 +1022,23 @@ inline PhysiologyNativeSupport queryPhysiologyNativeSupport() {
     return s;
 }
 
-inline bool setPedSweat(Ped ped, float sweat0to100) {
+// GTA VI 1.0.2.1 SET_PED_SWEAT uses 0.0..1.0 (NOT GTA V's 0..100; values >1 overdrive RAGE9's water-drip sheet!).
+inline bool setPedSweat(Ped ped, float sweat0to1) {
     if (!ped.valid()) return false;
     static const uint64_t h = phys_nat_detail::resolveOne(nid::SET_PED_SWEAT_VI, nid::SET_PED_SWEAT_V);
     if (!h) return false;
-    vh::invoke<void>(h, ped, std::clamp(sweat0to100, 0.0f, 100.0f));
+    vh::invoke<void>(h, ped, std::clamp(sweat0to1, 0.0f, 1.0f));
     return true;
+}
+
+inline bool clearPedSweat(Ped ped) {
+    if (!ped.valid()) return false;
+    static const uint64_t h = phys_nat_detail::resolveOne(nid::CLEAR_PED_SWEAT_VI);
+    if (h) {
+        vh::invoke<void>(h, ped);
+        return true;
+    }
+    return setPedSweat(ped, 0.0f);
 }
 
 inline bool setPedWetnessHeight(Ped ped, float height) {
@@ -888,26 +1072,57 @@ inline bool isEntityInWater(Entity e) {
     return vh::invoke<BOOL>(h, e) != FALSE;
 }
 
-inline bool requestNamedPtfxAsset(const char* asset) {
-    if (!asset || !*asset) return false;
+inline bool requestNamedPtfxAssetHash(uint32_t assetHash) {
+    if (!assetHash) return false;
     static const uint64_t h = phys_nat_detail::resolveOne(nid::REQUEST_NAMED_PTFX_ASSET_VI, nid::REQUEST_NAMED_PTFX_ASSET_RDR);
     if (!h) return false;
-    vh::invoke<void>(h, asset);
+    vh::invoke<void>(h, static_cast<Hash>(assetHash));
     return true;
+}
+
+inline bool requestNamedPtfxAsset(const char* asset) {
+    if (!asset || !*asset) return false;
+    return requestNamedPtfxAssetHash(joaat(asset));
+}
+
+inline bool hasNamedPtfxAssetLoadedHash(uint32_t assetHash) {
+    if (!assetHash) return false;
+    static const uint64_t h = phys_nat_detail::resolveOne(nid::HAS_NAMED_PTFX_ASSET_LOADED_VI);
+    if (!h) return false;
+    return vh::invoke<BOOL>(h, static_cast<Hash>(assetHash)) != FALSE;
 }
 
 inline bool hasNamedPtfxAssetLoaded(const char* asset) {
     if (!asset || !*asset) return false;
-    static const uint64_t h = phys_nat_detail::resolveOne(nid::HAS_NAMED_PTFX_ASSET_LOADED_VI);
+    return hasNamedPtfxAssetLoadedHash(joaat(asset));
+}
+
+inline bool useParticleFxAssetHash(uint32_t assetHash) {
+    if (!assetHash) return false;
+    static const uint64_t h = phys_nat_detail::resolveOne(nid::USE_PARTICLE_FX_ASSET_VI);
     if (!h) return false;
-    return vh::invoke<BOOL>(h, asset) != FALSE;
+    vh::invoke<void>(h, static_cast<int>(assetHash));
+    return true;
 }
 
 inline bool useParticleFxAsset(const char* asset) {
     if (!asset || !*asset) return false;
-    static const uint64_t h = phys_nat_detail::resolveOne(nid::USE_PARTICLE_FX_ASSET_VI);
+    return useParticleFxAssetHash(joaat(asset));
+}
+
+inline bool setPedWetnessAmount(Ped ped, float amount) {
+    if (!ped.valid()) return false;
+    static const uint64_t h = phys_nat_detail::resolveOne(nid::SET_PED_WETNESS_AMOUNT_VI);
     if (!h) return false;
-    vh::invoke<void>(h, asset);
+    vh::invoke<void>(h, ped, std::clamp(amount, 0.0f, 1.5f));
+    return true;
+}
+
+inline bool startPedWetnessEffect(Ped ped) {
+    if (!ped.valid()) return false;
+    static const uint64_t h = phys_nat_detail::resolveOne(nid::START_PED_WETNESS_EFFECT_VI);
+    if (!h) return false;
+    vh::invoke<void>(h, ped);
     return true;
 }
 
@@ -923,29 +1138,97 @@ inline void setParticleFxNonLoopedAlpha(float alpha) {
     vh::invoke<void>(h, std::clamp(alpha, 0.0f, 1.0f));
 }
 
+inline int startParticleFxLoopedAtCoord(const char* fxName, Vector3 pos, Vector3 rotDeg, float scale,
+                                        bool xAxis = false, bool yAxis = false, bool zAxis = false) {
+    if (!fxName || !*fxName) return 0;
+    static const uint64_t h = phys_nat_detail::resolveOne(nid::START_PTFX_LOOPED_AT_COORD_VI);
+    if (!h) return 0;
+    return vh::invoke<int>(h, static_cast<int>(joaat(fxName)), pos, rotDeg,
+                           std::clamp(scale, 0.02f, 4.0f),
+                           xAxis ? TRUE : FALSE, yAxis ? TRUE : FALSE, zAxis ? TRUE : FALSE,
+                           FALSE, 0);
+}
+
+inline void stopParticleFxLooped(int handle) {
+    if (handle <= 0) return;
+    static const uint64_t h = phys_nat_detail::resolveOne(nid::STOP_PTFX_LOOPED_VI);
+    if (!h) return;
+    vh::invoke<void>(h, handle, FALSE);
+}
+
+inline void setParticleFxLoopedColour(int handle, float r, float g, float b) {
+    if (handle <= 0) return;
+    static const uint64_t h = phys_nat_detail::resolveOne(nid::SET_PTFX_LOOPED_COLOUR_VI);
+    if (!h) return;
+    vh::invoke<void>(h, handle, std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f), FALSE);
+}
+
+inline void setParticleFxLoopedAlpha(int handle, float alpha) {
+    if (handle <= 0) return;
+    static const uint64_t h = phys_nat_detail::resolveOne(nid::SET_PTFX_LOOPED_ALPHA_VI);
+    if (!h) return;
+    vh::invoke<void>(h, handle, std::clamp(alpha, 0.0f, 1.0f));
+}
+
+inline int getEntityBoneIndexByName(Entity e, const char* boneName) {
+    if (!e.valid() || !boneName || !*boneName) return -1;
+    static const uint64_t h = phys_nat_detail::resolveOne(nid::GET_ENTITY_BONE_INDEX_BY_NAME_VI);
+    if (!h) return -1;
+    return vh::invoke<int>(h, e, static_cast<int>(joaat(boneName)));
+}
+
+inline int startParticleFxLoopedOnEntityBone(const char* fxName, Entity entity, int boneIndex,
+                                             Vector3 offset, Vector3 rotDeg, float scale,
+                                             bool xAxis = false, bool yAxis = false, bool zAxis = false) {
+    if (!fxName || !*fxName || !entity.valid() || boneIndex < 0) return 0;
+    static const uint64_t h = phys_nat_detail::resolveOne(nid::START_PTFX_LOOPED_ON_ENTITY_BONE_VI);
+    if (!h) return 0;
+    // GTA VI _START_PTFX_LOOPED_ON_ENTITY_BONE (14 cells -> handle):
+    // (int effectHash, Entity entity, int boneIdx, Vector3 offset, Vector3 rot, float scale, BOOL x, BOOL y, BOOL z, BOOL p9, int p10)
+    return vh::invoke<int>(h, static_cast<int>(joaat(fxName)), entity, boneIndex, offset, rotDeg,
+                           std::clamp(scale, 0.02f, 4.0f),
+                           xAxis ? TRUE : FALSE, yAxis ? TRUE : FALSE, zAxis ? TRUE : FALSE,
+                           FALSE, 0);
+}
+
+inline bool startParticleFxNonLoopedOnEntityBone(const char* fxName, Entity entity, int boneIndex,
+                                                 Vector3 offset, Vector3 rotDeg, float scale,
+                                                 bool xAxis = false, bool yAxis = false, bool zAxis = false) {
+    if (!fxName || !*fxName || !entity.valid() || boneIndex < 0) return false;
+    static const uint64_t h = phys_nat_detail::resolveOne(nid::START_PTFX_NON_LOOPED_ON_BONE_VI);
+    if (!h) return false;
+    return vh::invoke<BOOL>(h, static_cast<Hash>(joaat(fxName)), entity, boneIndex, offset, rotDeg,
+                            std::clamp(scale, 0.02f, 4.0f),
+                            xAxis ? TRUE : FALSE, yAxis ? TRUE : FALSE, zAxis ? TRUE : FALSE,
+                            FALSE, 0) != FALSE;
+}
+
 inline bool startParticleFxNonLoopedAtCoord(const char* fxName, Vector3 pos, Vector3 rotDeg, float scale,
                                             bool xAxis = false, bool yAxis = false, bool zAxis = false) {
     if (!fxName || !*fxName) return false;
     static const uint64_t h = phys_nat_detail::resolveOne(nid::START_PTFX_NON_LOOPED_AT_COORD_VI,
                                                           nid::START_PTFX_NON_LOOPED_AT_COORD_RDR);
     if (!h) return false;
-    vh::invoke<BOOL>(h, fxName, pos.x, pos.y, pos.z, rotDeg.x, rotDeg.y, rotDeg.z,
-                     std::clamp(scale, 0.02f, 3.0f),
-                     xAxis ? TRUE : FALSE, yAxis ? TRUE : FALSE, zAxis ? TRUE : FALSE);
+    // GTA VI _TRIGGER_PARTICLE_FX_NON_LOOPED_AT_COORD (11 cells):
+    // (int effectNameHash, Vector3 coords, Vector3 rot, float scale, BOOL xAxis, BOOL yAxis, BOOL zAxis, BOOL p7, int p8)
+    vh::invoke<int>(h, static_cast<int>(joaat(fxName)), pos, rotDeg,
+                    std::clamp(scale, 0.02f, 3.0f),
+                    xAxis ? TRUE : FALSE, yAxis ? TRUE : FALSE, zAxis ? TRUE : FALSE,
+                    FALSE, 0);
     return true;
 }
 
-inline int addWorldDecal(int decalType, Vector3 pos, Vector3 dir, Vector3 side,
+inline int addWorldDecal(int decalType, Vector3 pos, Vector3 dir, Vector3 /*side*/,
                          float width, float height, float r, float g, float b, float alpha,
                          float timeoutSec) {
     static const uint64_t h = phys_nat_detail::resolveOne(nid::ADD_DECAL_VI);
     if (!h) return 0;
-    return vh::invoke<int>(h, decalType,
-                           pos.x, pos.y, pos.z,
-                           dir.x, dir.y, dir.z,
-                           side.x, side.y, side.z,
-                           width, height, r, g, b, alpha,
-                           timeoutSec, FALSE, FALSE, TRUE);
+    // GTA VI ADD_DECAL (20 cells):
+    // (int p0, Vector3 p1, Entity p2, Vector3 p3, float p4..p11, BOOL p12..p16)
+    const Entity noEnt{};
+    return vh::invoke<int>(h, decalType, pos, noEnt, dir,
+                           width, height, r, g, b, alpha, timeoutSec, 0.0f,
+                           FALSE, FALSE, TRUE, FALSE, FALSE);
 }
 
 inline void removeWorldDecal(int decalHandle) {
@@ -970,7 +1253,7 @@ inline bool clearPedDamageDecalByZone(Ped ped, int zone, const char* decalName) 
     if (!ped.valid() || !decalName || !*decalName) return false;
     static const uint64_t h = phys_nat_detail::resolveOne(nid::CLEAR_PED_DAMAGE_DECAL_BY_ZONE_VI);
     if (!h) return false;
-    vh::invoke<void>(h, ped, zone, decalName);
+    vh::invoke<void>(h, ped, zone, static_cast<int>(joaat(decalName)));
     return true;
 }
 
@@ -1004,116 +1287,9 @@ inline bool getCurrentLanguageSafe(uint32_t& outVal) {
     }
 }
 
-// ---- Living World / Block 5 Guarded Wrappers ----
-inline bool isEntityAVehicle(Entity e) {
-    if (!e.valid() || !nativeExists(nid::IS_ENTITY_A_VEHICLE)) return false;
-    return vh::invoke<BOOL>(nid::IS_ENTITY_A_VEHICLE, e) != FALSE;
-}
-
-inline bool isEntityAnObject(Entity e) {
-    if (!e.valid() || !nativeExists(nid::IS_ENTITY_AN_OBJECT)) return false;
-    return vh::invoke<BOOL>(nid::IS_ENTITY_AN_OBJECT, e) != FALSE;
-}
-
-inline Vehicle getVehiclePedIsIn(Ped ped, bool lastVehicle = true) {
-    if (!ped.valid() || !nativeExists(nid::GET_VEHICLE_PED_IS_IN)) return Vehicle{};
-    return vh::invoke<Vehicle>(nid::GET_VEHICLE_PED_IS_IN, ped, lastVehicle ? TRUE : FALSE);
-}
-
-inline bool applyForceToEntity(Entity e, int forceType, Vector3 force, Vector3 offset,
-                               int boneIdx = 0, bool isDirectionRel = true,
-                               bool ignoreUpVec = true, bool isForceRel = true,
-                               bool p12 = false, bool p13 = true) {
-    if (!e.valid() || !nativeExists(nid::APPLY_FORCE_TO_ENTITY)) return false;
-    vh::invoke<void>(nid::APPLY_FORCE_TO_ENTITY, e, forceType,
-                     force.x, force.y, force.z,
-                     offset.x, offset.y, offset.z,
-                     boneIdx,
-                     isDirectionRel ? TRUE : FALSE,
-                     ignoreUpVec ? TRUE : FALSE,
-                     isForceRel ? TRUE : FALSE,
-                     p12 ? TRUE : FALSE,
-                     p13 ? TRUE : FALSE);
-    return true;
-}
-
 inline int getPedBoneIndex(Ped ped, int boneId) {
     if (!ped.valid() || !nativeExists(nid::GET_PED_BONE_INDEX)) return -1;
     return vh::invoke<int>(nid::GET_PED_BONE_INDEX, ped, boneId);
-}
-
-inline bool attachEntityToEntity(Entity ent1, Entity ent2, int boneIndex,
-                                 Vector3 pos, Vector3 rot,
-                                 bool softPinning = false, bool collision = false,
-                                 bool isPed = false, int vertexIndex = 2, bool fixedRot = true) {
-    if (!ent1.valid() || !ent2.valid() || !nativeExists(nid::ATTACH_ENTITY_TO_ENTITY)) return false;
-    vh::invoke<void>(nid::ATTACH_ENTITY_TO_ENTITY, ent1, ent2, boneIndex,
-                     pos.x, pos.y, pos.z, rot.x, rot.y, rot.z,
-                     FALSE, softPinning ? TRUE : FALSE, collision ? TRUE : FALSE,
-                     isPed ? TRUE : FALSE, vertexIndex, fixedRot ? TRUE : FALSE);
-    return true;
-}
-
-inline void detachEntity(Entity e, bool dynamic = false, bool collision = false) {
-    if (!e.valid() || !nativeExists(nid::DETACH_ENTITY)) return;
-    vh::invoke<void>(nid::DETACH_ENTITY, e, dynamic ? TRUE : FALSE, collision ? TRUE : FALSE);
-}
-
-inline void deleteObject(Object* obj) {
-    if (!obj || !obj->valid()) return;
-    if (nativeExists(nid::DELETE_OBJECT)) {
-        vh::invoke<void>(nid::DELETE_OBJECT, reinterpret_cast<Any>(obj));
-    } else if (nativeExists(nid::SET_ENTITY_VISIBLE)) {
-        vh::invoke<void>(nid::SET_ENTITY_VISIBLE, *obj, FALSE);
-        *obj = Object{};
-    }
-}
-
-inline bool taskTurnPedToFaceCoord(Ped ped, Vector3 pos, int durationMs = 4000) {
-    if (!ped.valid() || !nativeExists(nid::TASK_TURN_PED_TO_FACE_COORD)) return false;
-    vh::invoke<void>(nid::TASK_TURN_PED_TO_FACE_COORD, ped, pos.x, pos.y, pos.z, durationMs);
-    return true;
-}
-
-inline bool taskLookAtCoord(Ped ped, Vector3 pos, int durationMs = 5000) {
-    if (!ped.valid() || !nativeExists(nid::TASK_LOOK_AT_COORD)) return false;
-    vh::invoke<void>(nid::TASK_LOOK_AT_COORD, ped, pos.x, pos.y, pos.z, durationMs, 0, 2);
-    return true;
-}
-
-inline bool taskSmartFleeCoord(Ped ped, Vector3 fromPos, float distance = 45.0f, int durationMs = 15000) {
-    if (!ped.valid() || !nativeExists(nid::TASK_SMART_FLEE_COORD)) return false;
-    vh::invoke<void>(nid::TASK_SMART_FLEE_COORD, ped, fromPos.x, fromPos.y, fromPos.z,
-                     distance, durationMs, FALSE, FALSE);
-    return true;
-}
-
-inline bool taskStartScenarioInPlace(Ped ped, const char* scenarioName, int unkDelay = 0, bool playEnterAnim = true) {
-    if (!ped.valid() || !scenarioName || !*scenarioName || !nativeExists(nid::TASK_START_SCENARIO_IN_PLACE)) {
-        return false;
-    }
-    vh::invoke<void>(nid::TASK_START_SCENARIO_IN_PLACE, ped, scenarioName, unkDelay, playEnterAnim ? TRUE : FALSE);
-    return true;
-}
-
-inline int playerId() {
-    if (!nativeExists(nid::PLAYER_ID)) return 0;
-    return vh::invoke<int>(nid::PLAYER_ID);
-}
-
-inline int getPlayerWantedLevel() {
-    if (!nativeExists(nid::GET_PLAYER_WANTED_LEVEL)) return 0;
-    return vh::invoke<int>(nid::GET_PLAYER_WANTED_LEVEL, playerId());
-}
-
-inline bool setPlayerWantedLevel(int stars) {
-    if (!nativeExists(nid::SET_PLAYER_WANTED_LEVEL)) return false;
-    const int pid = playerId();
-    vh::invoke<void>(nid::SET_PLAYER_WANTED_LEVEL, pid, std::clamp(stars, 0, 5), FALSE);
-    if (nativeExists(nid::SET_PLAYER_WANTED_LEVEL_NOW)) {
-        vh::invoke<void>(nid::SET_PLAYER_WANTED_LEVEL_NOW, pid, FALSE);
-    }
-    return true;
 }
 
 inline int getInteriorFromEntity(Entity e) {
@@ -1125,6 +1301,224 @@ inline int getClockHours() {
     if (!nativeExists(nid::GET_CLOCK_HOURS)) return 21;  // fallback evening hour
     const int h = vh::invoke<int>(nid::GET_CLOCK_HOURS);
     return (h >= 0 && h <= 23) ? h : 21;
+}
+
+// ---- PAD / Control Suppression (guarded by nativeExists; strictly scriptMain fiber only!) ----
+inline bool disableControlActionHash(int padIndex, uint32_t controlHash, bool disableRelated = false) {
+    static const uint64_t h = phys_nat_detail::resolveOne(nid::DISABLE_CONTROL_ACTION_VI,
+                                                          nid::DISABLE_CONTROL_ACTION_V);
+    if (!h) return false;
+    vh::invoke<void>(h, padIndex, controlHash, disableRelated ? TRUE : FALSE);
+    return true;
+}
+
+inline bool disableControlAction(int padIndex, int control, bool disableRelated = true) {
+    return disableControlActionHash(padIndex, static_cast<uint32_t>(control), disableRelated);
+}
+
+inline bool disableMenuNavConflictActions(int padIndex = 0) {
+    // Suppress ONLY actions that conflict with OStim menu navigation (DPAD_UP phone, DPAD_DOWN HUD/radar/wheel,
+    // Enter/Space/Backspace melee/interact/weapon wheel), while keeping player movement (WASD, sprint, jump,
+    // vehicle driving) completely free when the user isn't in FreeCam or text-input mode.
+    static const uint64_t hOne = phys_nat_detail::resolveOne(nid::DISABLE_CONTROL_ACTION_VI,
+                                                             nid::DISABLE_CONTROL_ACTION_V);
+    if (!hOne) return false;
+
+    static const uint64_t hExcl = nativeExists(nid::SET_INPUT_EXCLUSIVE_VI) ? nid::SET_INPUT_EXCLUSIVE_VI : 0ull;
+    if (hExcl) {
+        vh::invoke<void>(hExcl, padIndex, 0x0DC15ADDu);  // INPUT_SCRIPT_PAD_UP
+        vh::invoke<void>(hExcl, padIndex, 0xB1DA5574u);  // INPUT_SCRIPT_PAD_DOWN
+    }
+
+    static constexpr uint32_t kDisableRelatedActions[] = {
+        0x4CF871D0u, // INPUT_PHONE (DPAD_UP; matches VISE phone_comms.luau)
+        0xE31C6A41u, // INPUT_MAP (verified 1.0.2.1 RVA 0x061917E8; blocks LMB/TrueMap M map key)
+        0xD82E0BD2u, // INPUT_FRONTEND_PAUSE (verified 1.0.2.1 RVA 0x06191868)
+        0x4A903C11u, // INPUT_FRONTEND_PAUSE_ALTERNATE (verified 1.0.2.1 RVA 0x0619186C)
+        0x171910DCu, // INPUT_FRONTEND_SELECT (verified 1.0.2.1 RVA 0x061918B0)
+        0x80F28E95u, // INPUT_PLAYER_MENU (verified 1.0.2.1 RVA 0x06191430)
+        0xE2B557A3u, // INPUT_OPEN_EMOTE_WHEEL (verified 1.0.2.1 RVA 0x06191438)
+        0xCF0B11DEu, // INPUT_EXPAND_RADAR (verified 1.0.2.1 RVA 0x06191454)
+        0x580C4473u, // INPUT_HUD_SPECIAL (verified 1.0.2.1 RVA 0x061913B0)
+        0xCF8A4ECAu, // INPUT_REVEAL_HUD (verified 1.0.2.1 DPAD_DOWN HUD/radar/markers reveal!)
+        0x0F39B3D4u, // INPUT_SELECT_RADAR_MODE (DPAD_DOWN)
+        0x548B5C3Fu, // 1.0.2.1 radar/HUD group (adjacent to INPUT_SELECT_RADAR_MODE)
+        0x5FEF1B6Du, // 1.0.2.1 radar/HUD group (adjacent to INPUT_EXPAND_RADAR)
+        0xCF0B11DEu, // INPUT_EXPAND_RADAR (verified 1.0.2.1)
+        0x51AA7A35u, // 1.0.2.1 radar/HUD group (adjacent to INPUT_EXPAND_RADAR)
+        0x462CDB2Cu, // 1.0.2.1 radar/HUD group
+        0x972F8D1Eu, // INPUT_CHARACTER_WHEEL (DPAD_DOWN hold)
+        0xE8342FF2u, // INPUT_MULTIPLAYER_INFO (DPAD_DOWN)
+        0x5E2D66CDu, // 1.0.2.1 multiplayer/HUD info group
+        0x1F65AE1Cu, // 1.0.2.1 multiplayer/HUD info group
+        0x580C4473u, // INPUT_HUD_SPECIAL (DPAD_DOWN)
+        0x4403F97Fu, // INPUT_GAME_MENU_DOWN (verified 1.0.2.1 DPAD_DOWN)
+        0xB1DA5574u, // INPUT_SCRIPT_PAD_DOWN (verified 1.0.2.1 DPAD_DOWN)
+        0x05CA7C52u, // INPUT_FRONTEND_DOWN (verified 1.0.2.1 DPAD_DOWN)
+    };
+    for (uint32_t actionHash : kDisableRelatedActions) {
+        vh::invoke<void>(hOne, padIndex, actionHash, TRUE);
+        if (padIndex == 0) {
+            vh::invoke<void>(hOne, 2, actionHash, TRUE);
+        }
+    }
+
+    static constexpr uint32_t kMenuConflictActions[] = {
+        0xAC4BD4F1u, // wheel menu
+        0x07CE1E61u, // attack
+        0xF84FA74Fu, // aim
+        0xB2F377E8u, // melee
+        0x7DCA9C75u, // talk
+        0xB73BCA77u, // context
+        0xF19BE385u, // context secondary
+        0x9469BE68u, // draw weapon
+        0xD0842EDFu, // next weapon
+        0xF78D7337u, // previous weapon
+        0xF8982F00u, // lock-on
+        0xF63A17F9u, 0x26A18F47u, 0x09A92B8Bu, // lock-on options
+        0xF6BB7378u, 0x424BD2D2u, // interact
+        0x22E0F7E7u, 0x9785CE13u, // radio
+        0x889A626Fu, // vehicle weapon
+        0xF4330038u, 0xD7CAFCEFu, // vehicle attack / aim
+        0x4915AC0Au,              // vehicle radio wheel
+    };
+    for (uint32_t actionHash : kMenuConflictActions) {
+        vh::invoke<void>(hOne, padIndex, actionHash, FALSE);
+    }
+    return true;
+}
+
+inline bool disableAllControlActions(int padIndex = 0) {
+    static const uint64_t hAll = phys_nat_detail::resolveOne(nid::DISABLE_ALL_CONTROL_ACTIONS_VI,
+                                                             nid::DISABLE_ALL_CONTROL_ACTIONS_V);
+    if (hAll) {
+        vh::invoke<void>(hAll, padIndex);
+        return true;
+    }
+    // GTA VI 1.0.2.1 has no PAD::DISABLE_ALL_CONTROL_ACTIONS native; instead PAD::DISABLE_CONTROL_ACTION
+    // (0xF863094301664992) takes RDR2/GTA6 JOAAT INPUT_* action hashes (verified from VISE ui_kit_game.luau).
+    static const uint64_t hOne = phys_nat_detail::resolveOne(nid::DISABLE_CONTROL_ACTION_VI,
+                                                             nid::DISABLE_CONTROL_ACTION_V);
+    if (!hOne) return false;
+
+    // Claim exclusive ownership of DPAD_UP/DPAD_DOWN via verified GTA VI SCRIPT_PAD_* actions
+    // so ANY other action mapped to DPAD_DOWN (including GTA VI's map-markers/radar expand) is suppressed.
+    static const uint64_t hExcl = nativeExists(nid::SET_INPUT_EXCLUSIVE_VI) ? nid::SET_INPUT_EXCLUSIVE_VI : 0ull;
+    if (hExcl) {
+        vh::invoke<void>(hExcl, padIndex, 0x0DC15ADDu);  // INPUT_SCRIPT_PAD_UP
+        vh::invoke<void>(hExcl, padIndex, 0xB1DA5574u);  // INPUT_SCRIPT_PAD_DOWN
+    }
+
+    // Phone & DPAD_DOWN HUD/radar/map-marker actions with disableRelated=true on both
+    // pad 0 (PLAYER_CONTROL) and pad 2 (FRONTEND_CONTROL). Verified against GTA VI 1.0.2.1
+    // CControl action hash table (0x061900E0..0x0619025C in game_scarlett_master.exe).
+    static constexpr uint32_t kDisableRelatedActions[] = {
+        0x4CF871D0u, // INPUT_PHONE (DPAD_UP; matches VISE phone_comms.luau)
+        0xE31C6A41u, // INPUT_MAP (verified 1.0.2.1 RVA 0x061917E8; blocks LMB/TrueMap M map key)
+        0xD82E0BD2u, // INPUT_FRONTEND_PAUSE (verified 1.0.2.1 RVA 0x06191868)
+        0x4A903C11u, // INPUT_FRONTEND_PAUSE_ALTERNATE (verified 1.0.2.1 RVA 0x0619186C)
+        0x171910DCu, // INPUT_FRONTEND_SELECT (verified 1.0.2.1 RVA 0x061918B0)
+        0x80F28E95u, // INPUT_PLAYER_MENU (verified 1.0.2.1 RVA 0x06191430)
+        0xE2B557A3u, // INPUT_OPEN_EMOTE_WHEEL (verified 1.0.2.1 RVA 0x06191438)
+        0xCF0B11DEu, // INPUT_EXPAND_RADAR (verified 1.0.2.1 RVA 0x06191454)
+        0x580C4473u, // INPUT_HUD_SPECIAL (verified 1.0.2.1 RVA 0x061913B0)
+        0xCF8A4ECAu, // INPUT_REVEAL_HUD (verified 1.0.2.1 DPAD_DOWN HUD/radar/markers reveal!)
+        0x0F39B3D4u, // INPUT_SELECT_RADAR_MODE (DPAD_DOWN)
+        0x548B5C3Fu, // 1.0.2.1 radar/HUD group (adjacent to INPUT_SELECT_RADAR_MODE)
+        0x5FEF1B6Du, // 1.0.2.1 radar/HUD group (adjacent to INPUT_EXPAND_RADAR)
+        0xCF0B11DEu, // INPUT_EXPAND_RADAR (verified 1.0.2.1)
+        0x51AA7A35u, // 1.0.2.1 radar/HUD group (adjacent to INPUT_EXPAND_RADAR)
+        0x462CDB2Cu, // 1.0.2.1 radar/HUD group
+        0x972F8D1Eu, // INPUT_CHARACTER_WHEEL (DPAD_DOWN hold)
+        0xE8342FF2u, // INPUT_MULTIPLAYER_INFO (DPAD_DOWN)
+        0x5E2D66CDu, // 1.0.2.1 multiplayer/HUD info group
+        0x1F65AE1Cu, // 1.0.2.1 multiplayer/HUD info group
+        0x580C4473u, // INPUT_HUD_SPECIAL (DPAD_DOWN)
+        0x4403F97Fu, // INPUT_GAME_MENU_DOWN (verified 1.0.2.1 DPAD_DOWN)
+        0xB1DA5574u, // INPUT_SCRIPT_PAD_DOWN (verified 1.0.2.1 DPAD_DOWN)
+        0x05CA7C52u, // INPUT_FRONTEND_DOWN (verified 1.0.2.1 DPAD_DOWN)
+    };
+    for (uint32_t actionHash : kDisableRelatedActions) {
+        vh::invoke<void>(hOne, padIndex, actionHash, TRUE);
+        if (padIndex == 0) {
+            vh::invoke<void>(hOne, 2, actionHash, TRUE);
+        }
+    }
+
+    static constexpr uint32_t kGameplayActions[] = {
+        0xF1301666u, // vehicle headlight
+        0xAC4BD4F1u, // wheel menu
+        0xD9D0E1C0u, // jump
+        0x8FFC75D6u, // sprint
+        0xCEFD9220u, // enter vehicle
+        0x07CE1E61u, // attack
+        0xF84FA74Fu, // aim
+        0xB2F377E8u, // melee
+        0xE30CD707u, // reload
+        0xDE794E3Eu, // cover
+        0xDB096B85u, // duck
+        0x06052D11u, // dive
+        0x7DCA9C75u, // talk
+        0xB73BCA77u, // context
+        0xF19BE385u, // context secondary
+        0x9469BE68u, // draw weapon
+        0xCEE12B50u, // special ability
+        0xD0842EDFu, // next weapon
+        0xF78D7337u, // previous weapon
+        0x7F8D09B8u, // next camera
+        0x9959A6F0u, // look behind
+        0xF8982F00u, // lock-on
+        0xF63A17F9u, 0x26A18F47u, 0x09A92B8Bu, // lock-on options
+        0xF6BB7378u, 0x424BD2D2u, // interact
+        0xFEFAB9B4u, // vehicle exit
+        0x63A0D258u, // horn
+        0x65D24C98u, // handbrake
+        0x22E0F7E7u, 0x9785CE13u, // radio
+        0x889A626Fu, // vehicle weapon
+        0x4D8FB4C1u, 0xFDA83190u, // move (INPUT_MOVE_LR, INPUT_MOVE_UD)
+        0xF1E2852Cu, 0x8A81C00Cu, // vehicle steer / pitch (INPUT_VEH_MOVE_LR, INPUT_VEH_MOVE_UD)
+        0x5B9FD4E2u, 0x6E1F639Bu, // vehicle accelerate / brake
+        0xF4330038u, 0xD7CAFCEFu, // vehicle attack / aim
+        0x4915AC0Au,              // vehicle radio wheel
+    };
+    for (uint32_t actionHash : kGameplayActions) {
+        vh::invoke<void>(hOne, padIndex, actionHash, FALSE);
+    }
+    return true;
+}
+
+inline bool isWaypointActive() {
+    if (!nativeExists(nid::IS_WAYPOINT_ACTIVE)) return false;
+    return vh::invoke<BOOL>(nid::IS_WAYPOINT_ACTIVE) != FALSE;
+}
+
+inline Vector3 getActiveWaypointCoords() {
+    if (!nativeExists(nid::GET_ACTIVE_WAYPOINT_COORDS)) return {};
+    return vh::invoke<Vector3>(nid::GET_ACTIVE_WAYPOINT_COORDS);
+}
+
+inline void setWaypointOff() {
+    if (nativeExists(nid::SET_WAYPOINT_OFF)) {
+        vh::invoke<void>(nid::SET_WAYPOINT_OFF);
+    }
+    if (nativeExists(nid::CLEAR_GPS_PLAYER_WAYPOINT)) {
+        vh::invoke<void>(nid::CLEAR_GPS_PLAYER_WAYPOINT);
+    }
+}
+
+inline void setNewWaypointAtCoord(float x, float y, float z, int type = 0) {
+    if (!nativeExists(nid::SET_NEW_WAYPOINT_AT_COORD)) return;
+    vh::invoke<void>(nid::SET_NEW_WAYPOINT_AT_COORD, x, y, z, type);
+}
+
+inline bool blipAddModifier(int blip, uint32_t modifierHash) {
+    if (!blip || !modifierHash || !nativeExists(nid::BLIP_ADD_MODIFIER)) return false;
+    return vh::invoke<BOOL>(nid::BLIP_ADD_MODIFIER, blip, static_cast<Hash>(modifierHash)) != FALSE;
+}
+
+inline bool blipRemoveModifier(int blip, uint32_t modifierHash) {
+    if (!blip || !modifierHash || !nativeExists(nid::BLIP_REMOVE_MODIFIER)) return false;
+    return vh::invoke<BOOL>(nid::BLIP_REMOVE_MODIFIER, blip, static_cast<Hash>(modifierHash)) != FALSE;
 }
 
 }  // namespace nat

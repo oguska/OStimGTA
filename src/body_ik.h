@@ -421,7 +421,7 @@ inline float solePoint(const float ankle[3], const float toe[3], const float qFo
 
 // Source speed (m/s) of both soles in one clip. Read from the clip itself, so a crossfade cannot fake motion, and
 // never across the loop seam, where a clip that does not close perfectly would look like a moving foot.
-__declspec(noinline) inline void clipSoleSpeed(const OAnimClip& clip, float t, bool loop, float sc, float out[2]) {
+__declspec(noinline) inline void clipSoleSpeed(const ActorPoseSlot& a, const OAnimClip& clip, float t, bool loop, float sc, float out[2]) {
     const float dur = clip.duration();
     const float t0 = std::max(0.0f, t - 0.14f), t1 = std::min(dur - 1e-3f, t + 0.14f);
     if (!(t1 - t0 > 0.01f)) { out[0] = out[1] = 0.0f; return; }  // single-frame clip: a still pose
@@ -429,6 +429,7 @@ __declspec(noinline) inline void clipSoleSpeed(const OAnimClip& clip, float t, b
     for (int i = 0; i < 2; ++i) {
         ContactPose pose{};
         clip.sampleInto(i ? t1 : t0, pose, loop);
+        applyActorTilt(a, pose);
         const float idYaw[4] = {0.0f, 0.0f, 0.0f, 1.0f};
         for (int side = 0; side < 2; ++side) {
             const int th = side ? SLOT_R_THIGH : SLOT_L_THIGH;
@@ -451,8 +452,8 @@ __declspec(noinline) inline void clipSoleSpeed(const OAnimClip& clip, float t, b
 inline void footStillness(const ActorPoseSlot& a, double nowSec, bool prev, float out[2]) {
     const float sc = (a.actorScale > 0.25f) ? a.actorScale : 1.0f;
     float v[2];
-    if (prev && a.prevClip) clipSoleSpeed(*a.prevClip, a.prevClipTime, a.prevClip->isLooping(), sc, v);
-    else                    clipSoleSpeed(*a.clip, evalActorClipTime(a, nowSec), a.looping, sc, v);
+    if (prev && a.prevClip) clipSoleSpeed(a, *a.prevClip, a.prevClipTime, a.prevClip->isLooping(), sc, v);
+    else                    clipSoleSpeed(a, *a.clip, evalActorClipTime(a, nowSec), a.looping, sc, v);
     for (int s = 0; s < 2; ++s) out[s] = 1.0f - math::smoothstep(0.25f, 1.00f, v[s]);
 }
 
@@ -538,6 +539,7 @@ inline float crossfadeAlpha(const ActorPoseSlot& a, double nowSec) {
 inline void samplePhase(const ActorPoseSlot& a, double nowSec, bool prev, ContactPose& pose) {
     if (prev && a.prevClip) a.prevClip->sampleInto(a.prevClipTime, pose, a.prevClip->isLooping());
     else                    a.clip->sampleInto(evalActorClipTime(a, nowSec), pose, a.looping);
+    applyActorTilt(a, pose);
 }
 
 // Source pose in the shared scene frame (same as solvePhase()).
@@ -591,6 +593,7 @@ __declspec(noinline) inline void windowFootContact(const ActivePoseState* st, in
         const float tj = t0 + static_cast<float>(j - (kContactLocal + kContactAvg)) * h;
         ContactPose pose{};
         me.clip->sampleInto(tj, pose, me.looping);
+        applyActorTilt(me, pose);
         float sky[kContactJointCount][3], sole[2][3];
         reconstructInScene(me, pose, sky);
         for (int s = 0; s < 2; ++s) {
@@ -605,6 +608,7 @@ __declspec(noinline) inline void windowFootContact(const ActivePoseState* st, in
             if (pi == actorIdx || !a.active || !a.clip || !a.contactRig.valid) continue;
             ContactPose pp{};
             a.clip->sampleInto(tj + (evalActorClipTime(a, nowSec) - tMe), pp, a.looping);
+            applyActorTilt(a, pp);
             float skyP[kContactJointCount][3];
             reconstructInScene(a, pp, skyP);
             for (int s = 0; s < 2; ++s) gap[j][s] = std::min(gap[j][s], soleGap(sole[s], skyP));

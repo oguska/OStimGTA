@@ -244,7 +244,7 @@ inline void onBuildSimDispatch(uintptr_t groom, uintptr_t out, uintptr_t) {
 }
 
 inline bool install(uintptr_t gameBase) {
-    if (!gameBase || addr::g_resolution.decision != addr::Decision::KnownBuild) return false;
+    if (!gameBase || !addr::g_resolution.isKnownLayout()) return false;
     const bool a = hooks::job_hook::installSlot(g_bboxSlot, gameBase,
                                                 reinterpret_cast<hooks::job_hook::JobCallback>(&onUpdateBBox));
     const bool b = hooks::job_hook::installSlot(g_simSlot, gameBase,

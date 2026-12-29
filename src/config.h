@@ -7,7 +7,7 @@
 //   '  (VK_OEM_7)      : Toggle FreeCam
 //   ,  (VK_OEM_COMMA)  : Speed down
 //   .  (VK_OEM_PERIOD) : Speed up
-//   /  (VK_OEM_2)      : Open 6-DOF Alignment Editor
+//   /  (VK_OEM_2)      : Open Move & Position Editor (whole scene + per-actor 6-DOF)
 //   K                  : Open Scene Search Browser (in-scene)
 //   L                  : Toggle Auto-Mode (in-scene)
 //   P                  : Pullout / Climax action (in-scene)
@@ -33,6 +33,7 @@
 #include <string>
 
 #include "appearance_config.h"
+#include "gamepad_input.h"
 
 namespace ostim {
 
@@ -70,6 +71,7 @@ struct OStimConfig {
     float npcSearchRadius       = 12.0f;  // meters (4.0 .. 40.0)
     float furnitureSearchRadius = 6.0f;   // meters (2.0 .. 20.0)
     bool  autoUseFurniture      = false;
+    bool  suppressWantedInScene = true;   // suppress police/wanted level while an OStim scene is active (restored on end)
     bool  enablePenetrationAim  = true;   // vaginal/anal scenes: aim at the partner on top of the scene's bend
     float maxPartnerScaleChange = 0.08f;  // auto-scale: max partner resize relative to original size (0.0 .. 0.25)
 
@@ -87,13 +89,24 @@ struct OStimConfig {
     bool  enableCumEffects      = true;   // Directed PTFX jets synced with PPA climaxThrob
     bool  enableCumDecals       = true;   // Context-aware body stain layers + ground decals
     float cumStrength           = 1.0f;   // 0.0 .. 2.0
+    float cumJetIntensity       = 1.0f;   // 0.2 .. 2.5 (ballistic jet pressure, velocity, reach & stream volume)
+    float cumSprayHeightDeg     = 0.0f;   // -60 .. 60 (aim lower / higher than the natural direction)
+    float cumSpraySideDeg       = 0.0f;   // -60 .. 60 (aim left / right)
+    float cumSprayWidthDeg      = 0.0f;   // 0 .. 45 (random spread between bursts; 0 = original)
+    float cumColorRed           = 1.0f;   // 0.0 .. 1.5 (red share of the fluid colour (1 = original))
+    float cumColorGreen         = 1.0f;   // 0.0 .. 1.5 (green share of the fluid colour (1 = original))
+    float cumColorBlue          = 1.0f;   // 0.0 .. 1.5 (blue share of the fluid colour (1 = original; lower = creamier))
+    float cumOpacity            = 1.0f;   // 0.1 .. 3.0 (how solid the fluid looks (1 = original))
+    float cumThickness          = 1.0f;   // 0.2 .. 3.0 (how wide, raised and rounded the fluid is (1 = original))
+    float cumViscosity          = 1.0f;   // 0.25 .. 4.0 (runs slower and drips later when higher (1 = original))
+    int   cumSpurtCount         = 0;      // 0 = Auto (by cumStrength), 1..15 = explicit spurt shots per climax
     float cumDurationSec        = 180.0f; // 30.0 .. 600.0 (drying timer; washed earlier in water)
     bool  enableSweat           = true;   // Continuous sweat & glossy skin wetness driven by arousal/stamina
     float sweatStrength         = 1.0f;   // 0.0 .. 2.0
     bool  enableBlush           = true;   // Dynamic facial blush overlay peaking at climax/afterglow
     float blushStrength         = 1.0f;   // 0.0 .. 2.0
-    bool  enableInflation       = true;   // Smooth CrExpressions belly morph inflation on internal climaxes
-    float inflationStrength     = 1.0f;   // 0.0 .. 2.0
+    bool  enableInflation       = false;  // Smooth CrExpressions belly morph inflation on internal climaxes (off by default)
+    float inflationStrength     = 1.0f;   // 0.0 .. 2.0 (1.0x = subtle halved default)
     float inflationDurationSec  = 120.0f; // 20.0 .. 600.0 (smooth deflation back to ped baseline)
 
     // ---- Appearance ----
@@ -102,8 +115,8 @@ struct OStimConfig {
     MaleAppearance   defaultMale{};
 
     // ---- Excitement ----
-    float maleExcitementMult    = 1.0f;   // 0.1 .. 5.0
-    float femaleExcitementMult  = 1.0f;   // 0.1 .. 5.0
+    float maleExcitementMult    = 1.0f;   // 0.0 .. 5.0 (0.0 disables excitement gain)
+    float femaleExcitementMult  = 1.0f;   // 0.0 .. 5.0 (0.0 disables excitement gain)
     float excitementDecayRate   = 0.35f;  // /sec (0.0 .. 5.0)
     float postOrgasmExcitement  = 15.0f;  // 0.0 .. 80.0
     float climaxDurationSec     = 5.0f;   // 1.0 .. 20.0
@@ -118,6 +131,9 @@ struct OStimConfig {
     // ---- AutoMode ----
     bool  enableAutoModeDefault       = false;
     bool  autoSpeedControl            = true;
+    bool  autoNextStage               = false;  // auto-advance along "Next" links when each stage finishes
+    int   autoNextLoops               = 1;      // 1 .. 10 full clip loops before advancing to Next
+    float transitionBlendSec          = 0.4f;   // 0.0 .. 1.5 smooth pose crossfade duration on stage switches (0 = off)
     float autoModeAnimDurationSec     = 20.0f;  // 5.0 .. 90.0
     float autoModeForeplayThreshold   = 35.0f;  // 10.0 .. 90.0
     float autoModeForeplayDurationSec = 16.0f;  // 4.0 .. 90.0
@@ -125,12 +141,16 @@ struct OStimConfig {
     float autoModePulloutThreshold    = 88.0f;  // 50.0 .. 98.0
 
     // ---- Audio ----
-    bool  enableAudio       = true;
-    float audioVolume       = 0.75f;  // 0.0 .. 1.0
-    float moanVolume        = 1.0f;   // 0.0 .. 1.0
-    float sfxVolume         = 1.0f;   // 0.0 .. 1.0
-    float moanIntervalScale = 1.0f;   // 0.3 .. 3.0
-    bool  enableStrokeFoley = true;
+    bool        enableAudio       = true;
+    float       audioVolume       = 0.75f;  // 0.0 .. 1.0
+    float       moanVolume        = 1.0f;   // 0.0 .. 1.0
+    float       femaleVoiceVolume = 1.0f;   // 0.0 .. 1.0 (global female voice scale; overridden by per-actor setting)
+    float       maleVoiceVolume   = 1.0f;   // 0.0 .. 1.0 (global male voice scale; overridden by per-actor setting)
+    float       sfxVolume         = 1.0f;   // 0.0 .. 1.0
+    float       moanIntervalScale = 1.0f;   // 0.3 .. 3.0
+    bool        enableStrokeFoley = true;
+    std::string voicePackFemale   = "default";  // "default", "random", or folder under sounds/voices
+    std::string voicePackMale     = "default";  // "default", "random", or folder under sounds/voices
 
     // ---- Facial ----
     bool  enableFacial         = true;
@@ -138,6 +158,8 @@ struct OStimConfig {
     float facialIntensity      = 1.0f;   // 0.2 .. 1.5
     bool  useJsonExpressions   = true;   // data\facial expressions\*.json; false = built-in presets only
     bool  enableAutoEyeContact = true;   // dynamic eye tracking toward closest partner's face
+    bool  enableAudioLipSync   = true;   // real-time mouth/jaw sync to vocal audio waveform
+    float lipSyncStrength      = 1.0f;   // 0.2 .. 2.0
 
     // ---- Camera ----
     bool  freeCamAutoOnStart      = false;
@@ -170,31 +192,27 @@ struct OStimConfig {
     bool  matchBarColorToGender = false;
     bool  showKeyHints          = true;
 
-    // ---- Living World (Block 5: Multi-Thread, Social/Crime, Aftercare, Romance/Economy, Archive, OEquip, Vehicle) ----
-    bool  enableBgNpcScenes     = false;  // autonomous ONights background NPC scenes
-    int   bgNpcMaxThreads       = 2;      // max parallel background NPC threads (1..3)
-    float bgNpcSpawnIntervalSec = 45.0f;  // seconds between autonomous spawn checks (10..300)
-    float bgNpcSearchRadius     = 22.0f;  // search radius for background NPC pairs (8..45m)
-    bool  enableSocialReactions = true;   // bystanders react in public places (watch, film, embarrass, report)
-    bool  privateMode           = false;  // ignore bystanders & disable public crime consequences
-    bool  enablePoliceCrime     = true;   // public indecency wanted level & fine after witness reports
-    int   publicFineAmount      = 200;    // cash fine applied on public indecency report ($0..$2000)
-    bool  enableAftercare       = true;   // smooth post-scene cuddle/idle/rest/smoke transition on End
-    float aftercareDurationSec  = 8.0f;   // duration of post-scene aftercare (2.5..30s)
-    int   aftercareMode         = 0;      // 0=Auto, 1=CuddleIdle, 2=RestSleep, 3=SmokeRelax, 4=GentleRedress
-    bool  enableRomanceSystem   = true;   // persistent per-NPC affinity, lovers & flirt/gift memory
-    bool  enableEconomyServices = true;   // hire NPCs or work as escort for cash
-    bool  enablePrivateArchive  = true;   // persistent stats journal, favorite poses & encounter diary
-    bool  archiveAutoScreenshot = true;   // automatic memory screenshot capture on climax / scene milestones
-    bool  enableAutoStrapon     = true;   // auto-equip strapon for female actors in F+F / pegging scenes
-    bool  enableSceneProps      = true;   // tag-driven toys, cuffs, blindfold & relaxation props
-    bool  enableVehicleRocking  = true;   // rhythmic vehicle suspension rocking synced to scene speed
-    float vehicleRockingStrength = 1.0f;  // 0.0 .. 2.0 suspension rocking amplitude
+    // ---- Gamepad / Controller ----
+    bool  gamepadEnabled          = true;   // Enable dynamic XInput / ViceHook controller support
+    int   gamepadMenuChord        = 0;      // 0=LB+RB, 1=LB+D-Pad Down, 2=LB+View, 3=L3+R3
+    float gamepadStickSensitivity = 1.0f;   // 0.25 .. 3.0 (FreeCam & POV right-stick sensitivity)
+    float gamepadDeadzone         = 1.0f;   // 0.25 .. 2.0 (multiplier on XInput default stick deadzone)
+    bool  gamepadInvertY          = false;  // Invert Right Stick Y axis for FreeCam / POV look
+    int   gamepadEndSceneBind     = gamepad::kEndLbBOrBackHold;     // 0=LB+B/View, 1=LB+B, 2=RB+B, 3=Hold View, 4=L3+B, 5=Off
+    int   gamepadBindSpeed        = gamepad::kSpeedDpadAndTriggers; // 0=D-L/R+LT/RT, 1=LT/RT, 2=D-L/R, 3=LB/RB, 4=Off
+    int   gamepadBindAutoMode     = gamepad::kBindDpadUp;           // Default: D-Up
+    int   gamepadBindPullout      = gamepad::kBindDpadDown;         // Default: D-Down
+    int   gamepadBindFreeCam      = gamepad::kBindRB;               // Default: RB
+    int   gamepadBindCineCam      = gamepad::kBindLB;               // Default: LB
+    int   gamepadBindSwapRoles    = gamepad::kBindY;                // Default: Y
+    int   gamepadBindSearchMenu   = gamepad::kBindX;                // Default: X
+    int   gamepadBindToggleHud    = gamepad::kBindNone;             // Default: Off
+    int   gamepadQuickAlignMode   = gamepad::kQuickAlignToggle;     // 0=Off, 1=Toggle (LB+R3), 2=Hold LB
 
     // ---- Compatibility (debug / unknown game builds; not touched by resetGameplayDefaults) ----
     bool  allowSignatureResolve = false;  // run on an unknown game build if all core addresses are found
     bool  dumpSignatureBytes    = false;  // known build only: write OStimGTA_signature_bytes.txt once
-    int   hairClothFix          = 0;      // 0 = off, 1 = log only, 2 = feed the scene pose to hair/cloth colliders (see cloth_pose_hook.h)
+    int   hairClothFix          = 2;      // 0 = off, 1 = log only, 2 = feed the scene pose to hair/cloth colliders (see cloth_pose_hook.h)
     bool  poseRecord            = false;  // debug: record the player's helper bones outside scenes to OStimGTA_pose_rec.csv
 
     // Resets all gameplay/UI settings to defaults without wiping custom keybindings or paths.
@@ -215,6 +233,7 @@ struct OStimConfig {
         npcSearchRadius             = def.npcSearchRadius;
         furnitureSearchRadius       = def.furnitureSearchRadius;
         autoUseFurniture            = def.autoUseFurniture;
+        suppressWantedInScene       = def.suppressWantedInScene;
         enablePenetrationAim        = def.enablePenetrationAim;
         maxPartnerScaleChange       = def.maxPartnerScaleChange;
 
@@ -230,6 +249,17 @@ struct OStimConfig {
         enableCumEffects            = def.enableCumEffects;
         enableCumDecals             = def.enableCumDecals;
         cumStrength                 = def.cumStrength;
+        cumJetIntensity             = def.cumJetIntensity;
+        cumSprayHeightDeg           = def.cumSprayHeightDeg;
+        cumSpraySideDeg             = def.cumSpraySideDeg;
+        cumSprayWidthDeg            = def.cumSprayWidthDeg;
+        cumColorRed                 = def.cumColorRed;
+        cumColorGreen               = def.cumColorGreen;
+        cumColorBlue                = def.cumColorBlue;
+        cumOpacity                  = def.cumOpacity;
+        cumThickness                = def.cumThickness;
+        cumViscosity                = def.cumViscosity;
+        cumSpurtCount               = def.cumSpurtCount;
         cumDurationSec              = def.cumDurationSec;
         enableSweat                 = def.enableSweat;
         sweatStrength               = def.sweatStrength;
@@ -258,6 +288,9 @@ struct OStimConfig {
 
         enableAutoModeDefault       = def.enableAutoModeDefault;
         autoSpeedControl            = def.autoSpeedControl;
+        autoNextStage               = def.autoNextStage;
+        autoNextLoops               = def.autoNextLoops;
+        transitionBlendSec          = def.transitionBlendSec;
         autoModeAnimDurationSec     = def.autoModeAnimDurationSec;
         autoModeForeplayThreshold   = def.autoModeForeplayThreshold;
         autoModeForeplayDurationSec = def.autoModeForeplayDurationSec;
@@ -267,15 +300,21 @@ struct OStimConfig {
         enableAudio                 = def.enableAudio;
         audioVolume                 = def.audioVolume;
         moanVolume                  = def.moanVolume;
+        femaleVoiceVolume           = def.femaleVoiceVolume;
+        maleVoiceVolume             = def.maleVoiceVolume;
         sfxVolume                   = def.sfxVolume;
         moanIntervalScale           = def.moanIntervalScale;
         enableStrokeFoley           = def.enableStrokeFoley;
+        voicePackFemale             = def.voicePackFemale;
+        voicePackMale               = def.voicePackMale;
 
         enableFacial                = def.enableFacial;
         useNativeMood               = def.useNativeMood;
         facialIntensity             = def.facialIntensity;
         useJsonExpressions          = def.useJsonExpressions;
         enableAutoEyeContact        = def.enableAutoEyeContact;
+        enableAudioLipSync          = def.enableAudioLipSync;
+        lipSyncStrength             = def.lipSyncStrength;
 
         freeCamAutoOnStart          = def.freeCamAutoOnStart;
         freeCamStartOrbit           = def.freeCamStartOrbit;
@@ -304,25 +343,20 @@ struct OStimConfig {
         matchBarColorToGender       = def.matchBarColorToGender;
         showKeyHints                = def.showKeyHints;
 
-        enableBgNpcScenes           = def.enableBgNpcScenes;
-        bgNpcMaxThreads             = def.bgNpcMaxThreads;
-        bgNpcSpawnIntervalSec       = def.bgNpcSpawnIntervalSec;
-        bgNpcSearchRadius           = def.bgNpcSearchRadius;
-        enableSocialReactions       = def.enableSocialReactions;
-        privateMode                 = def.privateMode;
-        enablePoliceCrime           = def.enablePoliceCrime;
-        publicFineAmount            = def.publicFineAmount;
-        enableAftercare             = def.enableAftercare;
-        aftercareDurationSec        = def.aftercareDurationSec;
-        aftercareMode               = def.aftercareMode;
-        enableRomanceSystem         = def.enableRomanceSystem;
-        enableEconomyServices       = def.enableEconomyServices;
-        enablePrivateArchive        = def.enablePrivateArchive;
-        archiveAutoScreenshot       = def.archiveAutoScreenshot;
-        enableAutoStrapon           = def.enableAutoStrapon;
-        enableSceneProps            = def.enableSceneProps;
-        enableVehicleRocking        = def.enableVehicleRocking;
-        vehicleRockingStrength      = def.vehicleRockingStrength;
+        gamepadEnabled              = def.gamepadEnabled;
+        gamepadMenuChord            = def.gamepadMenuChord;
+        gamepadStickSensitivity     = def.gamepadStickSensitivity;
+        gamepadDeadzone             = def.gamepadDeadzone;
+        gamepadInvertY              = def.gamepadInvertY;
+        gamepadEndSceneBind         = def.gamepadEndSceneBind;
+        gamepadBindSpeed            = def.gamepadBindSpeed;
+        gamepadBindAutoMode         = def.gamepadBindAutoMode;
+        gamepadBindPullout          = def.gamepadBindPullout;
+        gamepadBindFreeCam          = def.gamepadBindFreeCam;
+        gamepadBindCineCam          = def.gamepadBindCineCam;
+        gamepadBindSwapRoles        = def.gamepadBindSwapRoles;
+        gamepadBindSearchMenu       = def.gamepadBindSearchMenu;
+        gamepadBindToggleHud        = def.gamepadBindToggleHud;
     }
 
     // ---- Paths ----
@@ -612,6 +646,11 @@ struct OStimConfig {
                 dataDir = modsCand;
                 return;
             }
+            const std::string pluginsCand = stripSlash(gameDir + sep + "plugins" + sep + "OStimGTA");
+            if (isValidDataDir(pluginsCand)) {
+                dataDir = pluginsCand;
+                return;
+            }
             const std::string gameCand = stripSlash(gameDir + sep + "OStimGTA");
             if (isValidDataDir(gameCand)) {
                 dataDir = gameCand;
@@ -732,6 +771,7 @@ struct OStimConfig {
                 else if (key == "NPCSEARCHRADIUS")          npcSearchRadius          = parseFloat(val, npcSearchRadius, 4.0f, 40.0f);
                 else if (key == "FURNITURESEARCHRADIUS")    furnitureSearchRadius    = parseFloat(val, furnitureSearchRadius, 2.0f, 20.0f);
                 else if (key == "AUTOUSEFURNITURE")         autoUseFurniture         = parseBool(val, autoUseFurniture);
+                else if (key == "SUPPRESSWANTEDINSCENE")    suppressWantedInScene    = parseBool(val, suppressWantedInScene);
                 else if (key == "ENABLEPENETRATIONAIM")     enablePenetrationAim     = parseBool(val, enablePenetrationAim);
                 else if (key == "MAXPARTNERSCALECHANGE")    maxPartnerScaleChange    = parseFloat(val, maxPartnerScaleChange, 0.0f, 0.25f);
                 // Backward-compatible legacy keys from older OStimGTA.ini
@@ -752,6 +792,17 @@ struct OStimConfig {
                 if      (key == "ENABLECUMEFFECTS")     enableCumEffects     = parseBool(val, enableCumEffects);
                 else if (key == "ENABLECUMDECALS")      enableCumDecals      = parseBool(val, enableCumDecals);
                 else if (key == "CUMSTRENGTH")          cumStrength          = parseFloat(val, cumStrength, 0.0f, 2.0f);
+                else if (key == "CUMJETINTENSITY")      cumJetIntensity      = parseFloat(val, cumJetIntensity, 0.2f, 2.5f);
+                else if (key == "CUMSPRAYHEIGHTDEG")    cumSprayHeightDeg    = parseFloat(val, cumSprayHeightDeg, -60.0f, 60.0f);
+                else if (key == "CUMSPRAYSIDEDEG")      cumSpraySideDeg      = parseFloat(val, cumSpraySideDeg, -60.0f, 60.0f);
+                else if (key == "CUMSPRAYWIDTHDEG")     cumSprayWidthDeg     = parseFloat(val, cumSprayWidthDeg, 0.0f, 45.0f);
+                else if (key == "CUMCOLORRED") cumColorRed = parseFloat(val, cumColorRed, 0.0f, 1.5f);
+                else if (key == "CUMCOLORGREEN") cumColorGreen = parseFloat(val, cumColorGreen, 0.0f, 1.5f);
+                else if (key == "CUMCOLORBLUE") cumColorBlue = parseFloat(val, cumColorBlue, 0.0f, 1.5f);
+                else if (key == "CUMOPACITY") cumOpacity = parseFloat(val, cumOpacity, 0.1f, 3.0f);
+                else if (key == "CUMTHICKNESS") cumThickness = parseFloat(val, cumThickness, 0.2f, 3.0f);
+                else if (key == "CUMVISCOSITY") cumViscosity = parseFloat(val, cumViscosity, 0.25f, 4.0f);
+                else if (key == "CUMSPURTCOUNT")        cumSpurtCount        = parseInt(val, cumSpurtCount, 0, 15);
                 else if (key == "CUMDURATIONSEC")       cumDurationSec       = parseFloat(val, cumDurationSec, 30.0f, 600.0f);
                 else if (key == "ENABLESWEAT")          enableSweat          = parseBool(val, enableSweat);
                 else if (key == "SWEATSTRENGTH")        sweatStrength        = parseFloat(val, sweatStrength, 0.0f, 2.0f);
@@ -770,8 +821,8 @@ struct OStimConfig {
                 else if (key == "MALEGENITALS")       defaultMale.genitals       = parseBool(val, defaultMale.genitals);
                 else if (key == "MALEPUBICSTYLE")     defaultMale.pubicStyle     = parseInt(val, defaultMale.pubicStyle, -1, 2);
             } else if (section == "EXCITEMENT") {
-                if      (key == "MALEEXCITEMENTMULT")   maleExcitementMult   = parseFloat(val, maleExcitementMult, 0.1f, 5.0f);
-                else if (key == "FEMALEEXCITEMENTMULT") femaleExcitementMult = parseFloat(val, femaleExcitementMult, 0.1f, 5.0f);
+                if      (key == "MALEEXCITEMENTMULT")   maleExcitementMult   = parseFloat(val, maleExcitementMult, 0.0f, 5.0f);
+                else if (key == "FEMALEEXCITEMENTMULT") femaleExcitementMult = parseFloat(val, femaleExcitementMult, 0.0f, 5.0f);
                 else if (key == "EXCITEMENTDECAYRATE")  excitementDecayRate  = parseFloat(val, excitementDecayRate, 0.0f, 5.0f);
                 else if (key == "POSTORGASMEXCITEMENT") postOrgasmExcitement = parseFloat(val, postOrgasmExcitement, 0.0f, 80.0f);
                 else if (key == "CLIMAXDURATIONSEC")    climaxDurationSec    = parseFloat(val, climaxDurationSec, 1.0f, 20.0f);
@@ -785,6 +836,9 @@ struct OStimConfig {
             } else if (section == "AUTOMODE") {
                 if      (key == "ENABLEAUTOMODEDEFAULT")       enableAutoModeDefault       = parseBool(val, enableAutoModeDefault);
                 else if (key == "AUTOSPEEDCONTROL")            autoSpeedControl            = parseBool(val, autoSpeedControl);
+                else if (key == "AUTONEXTSTAGE")               autoNextStage               = parseBool(val, autoNextStage);
+                else if (key == "AUTONEXTLOOPS")               autoNextLoops               = parseInt(val, autoNextLoops, 1, 10);
+                else if (key == "TRANSITIONBLENDSEC")          transitionBlendSec          = parseFloat(val, transitionBlendSec, 0.0f, 1.5f);
                 else if (key == "AUTOMODEANIMDURATIONSEC")     autoModeAnimDurationSec     = parseFloat(val, autoModeAnimDurationSec, 5.0f, 90.0f);
                 else if (key == "AUTOMODEFOREPLAYTHRESHOLD")   autoModeForeplayThreshold   = parseFloat(val, autoModeForeplayThreshold, 10.0f, 90.0f);
                 else if (key == "AUTOMODEFOREPLAYDURATIONSEC") autoModeForeplayDurationSec = parseFloat(val, autoModeForeplayDurationSec, 4.0f, 90.0f);
@@ -794,15 +848,21 @@ struct OStimConfig {
                 if      (key == "ENABLEAUDIO")       enableAudio       = parseBool(val, enableAudio);
                 else if (key == "AUDIOVOLUME")       audioVolume       = parseFloat(val, audioVolume, 0.0f, 1.0f);
                 else if (key == "MOANVOLUME")        moanVolume        = parseFloat(val, moanVolume, 0.0f, 1.0f);
+                else if (key == "FEMALEVOICEVOLUME") femaleVoiceVolume = parseFloat(val, femaleVoiceVolume, 0.0f, 1.0f);
+                else if (key == "MALEVOICEVOLUME")   maleVoiceVolume   = parseFloat(val, maleVoiceVolume, 0.0f, 1.0f);
                 else if (key == "SFXVOLUME")         sfxVolume         = parseFloat(val, sfxVolume, 0.0f, 1.0f);
                 else if (key == "MOANINTERVALSCALE") moanIntervalScale = parseFloat(val, moanIntervalScale, 0.3f, 3.0f);
                 else if (key == "ENABLESTROKEFOLEY") enableStrokeFoley = parseBool(val, enableStrokeFoley);
+                else if (key == "VOICEPACKFEMALE")   voicePackFemale   = val.empty() ? "default" : val;
+                else if (key == "VOICEPACKMALE")     voicePackMale     = val.empty() ? "default" : val;
             } else if (section == "FACIAL") {
                 if      (key == "ENABLEFACIAL")         enableFacial         = parseBool(val, enableFacial);
                 else if (key == "USENATIVEMOOD")        useNativeMood        = parseBool(val, useNativeMood);
                 else if (key == "FACIALINTENSITY")      facialIntensity      = parseFloat(val, facialIntensity, 0.2f, 1.5f);
                 else if (key == "USEJSONEXPRESSIONS")   useJsonExpressions   = parseBool(val, useJsonExpressions);
                 else if (key == "ENABLEAUTOEYECONTACT") enableAutoEyeContact = parseBool(val, enableAutoEyeContact);
+                else if (key == "ENABLEAUDIOLIPSYNC")   enableAudioLipSync   = parseBool(val, enableAudioLipSync);
+                else if (key == "LIPSYNCSTRENGTH")      lipSyncStrength      = parseFloat(val, lipSyncStrength, 0.2f, 2.0f);
             } else if (section == "CAMERA") {
                 if      (key == "FREECAMAUTOONSTART")      freeCamAutoOnStart      = parseBool(val, freeCamAutoOnStart);
                 else if (key == "FREECAMSTARTORBIT")       freeCamStartOrbit       = parseBool(val, freeCamStartOrbit);
@@ -830,26 +890,22 @@ struct OStimConfig {
                 if      (key == "SHOWEXCITEMENTBARS")    showExcitementBars    = parseBool(val, showExcitementBars);
                 else if (key == "MATCHBARCOLORTOGENDER") matchBarColorToGender = parseBool(val, matchBarColorToGender);
                 else if (key == "SHOWKEYHINTS")          showKeyHints          = parseBool(val, showKeyHints);
-            } else if (section == "LIVINGWORLD") {
-                if      (key == "ENABLEBGNPCSCENES")      enableBgNpcScenes      = parseBool(val, enableBgNpcScenes);
-                else if (key == "BGNPCMAXTHREADS")        bgNpcMaxThreads        = parseInt(val, bgNpcMaxThreads, 1, 3);
-                else if (key == "BGNPCSPAWNINTERVALSEC")  bgNpcSpawnIntervalSec  = parseFloat(val, bgNpcSpawnIntervalSec, 10.0f, 300.0f);
-                else if (key == "BGNPCSEARCHRADIUS")      bgNpcSearchRadius      = parseFloat(val, bgNpcSearchRadius, 8.0f, 45.0f);
-                else if (key == "ENABLESOCIALREACTIONS")  enableSocialReactions  = parseBool(val, enableSocialReactions);
-                else if (key == "PRIVATEMODE")            privateMode            = parseBool(val, privateMode);
-                else if (key == "ENABLEPOLICECRIME")      enablePoliceCrime      = parseBool(val, enablePoliceCrime);
-                else if (key == "PUBLICFINEAMOUNT")       publicFineAmount       = parseInt(val, publicFineAmount, 0, 2000);
-                else if (key == "ENABLEAFTERCARE")        enableAftercare        = parseBool(val, enableAftercare);
-                else if (key == "AFTERCAREDURATIONSEC")   aftercareDurationSec   = parseFloat(val, aftercareDurationSec, 2.5f, 30.0f);
-                else if (key == "AFTERCAREMODE")          aftercareMode          = parseInt(val, aftercareMode, 0, 4);
-                else if (key == "ENABLEROMANCESYSTEM")    enableRomanceSystem    = parseBool(val, enableRomanceSystem);
-                else if (key == "ENABLEECONOMYSERVICES")  enableEconomyServices  = parseBool(val, enableEconomyServices);
-                else if (key == "ENABLEPRIVATEARCHIVE")   enablePrivateArchive   = parseBool(val, enablePrivateArchive);
-                else if (key == "ARCHIVEAUTOSCREENSHOT")  archiveAutoScreenshot  = parseBool(val, archiveAutoScreenshot);
-                else if (key == "ENABLEAUTOSTRAPON")      enableAutoStrapon      = parseBool(val, enableAutoStrapon);
-                else if (key == "ENABLESCENEPROPS")       enableSceneProps       = parseBool(val, enableSceneProps);
-                else if (key == "ENABLEVEHICLEROCKING")   enableVehicleRocking   = parseBool(val, enableVehicleRocking);
-                else if (key == "VEHICLEROCKINGSTRENGTH") vehicleRockingStrength = parseFloat(val, vehicleRockingStrength, 0.0f, 2.0f);
+            } else if (section == "GAMEPAD") {
+                if      (key == "GAMEPADENABLED")          gamepadEnabled          = parseBool(val, gamepadEnabled);
+                else if (key == "GAMEPADMENUCHORD")        gamepadMenuChord        = gamepad::parseMenuChord(val, gamepadMenuChord);
+                else if (key == "GAMEPADSTICKSENSITIVITY") gamepadStickSensitivity = parseFloat(val, gamepadStickSensitivity, 0.25f, 3.0f);
+                else if (key == "GAMEPADDEADZONE")         gamepadDeadzone         = parseFloat(val, gamepadDeadzone, 0.25f, 2.0f);
+                else if (key == "GAMEPADINVERTY")          gamepadInvertY          = parseBool(val, gamepadInvertY);
+                else if (key == "GAMEPADENDSCENEBIND")     gamepadEndSceneBind     = gamepad::parseEndSceneBind(val, gamepadEndSceneBind);
+                else if (key == "GAMEPADBINDSPEED")        gamepadBindSpeed        = gamepad::parseSpeedBind(val, gamepadBindSpeed);
+                else if (key == "GAMEPADBINDAUTOMODE")     gamepadBindAutoMode     = gamepad::parseActionBind(val, gamepadBindAutoMode);
+                else if (key == "GAMEPADBINDPULLOUT")      gamepadBindPullout      = gamepad::parseActionBind(val, gamepadBindPullout);
+                else if (key == "GAMEPADBINDFREECAM")      gamepadBindFreeCam      = gamepad::parseActionBind(val, gamepadBindFreeCam);
+                else if (key == "GAMEPADBINDCINECAM")      gamepadBindCineCam      = gamepad::parseActionBind(val, gamepadBindCineCam);
+                else if (key == "GAMEPADBINDSWAPROLES")    gamepadBindSwapRoles    = gamepad::parseActionBind(val, gamepadBindSwapRoles);
+                else if (key == "GAMEPADBINDSEARCHMENU")   gamepadBindSearchMenu   = gamepad::parseActionBind(val, gamepadBindSearchMenu);
+                else if (key == "GAMEPADBINDTOGGLEHUD")    gamepadBindToggleHud    = gamepad::parseActionBind(val, gamepadBindToggleHud);
+                else if (key == "GAMEPADQUICKALIGNMODE")   gamepadQuickAlignMode   = gamepad::parseQuickAlignMode(val, gamepadQuickAlignMode);
             } else if (section == "COMPATIBILITY") {
                 if      (key == "ALLOWSIGNATURERESOLVE") allowSignatureResolve = parseBool(val, allowSignatureResolve);
                 else if (key == "DUMPSIGNATUREBYTES")    dumpSignatureBytes    = parseBool(val, dumpSignatureBytes);
@@ -877,7 +933,7 @@ struct OStimConfig {
         auto bstr = [](bool v) { return v ? "true" : "false"; };
         char fbuf[32];
 
-        f << "; OStimGTA.ini — Configuration for OStimGTA.asi (Grand Theft Auto VI 1.0.2.1 / ViceHook)\n";
+        f << "; OStimGTA.ini — Configuration for OStimGTA.asi (Grand Theft Auto VI 1.0.2.1 / ViceHook / VISE)\n";
         f << "; Ergonomic 65% keyboard defaults (NO Numpad; zero conflicts with VODKA / Kerosene / BodyDetails / ViceHook)\n";
         f << "; Key values accept VK_* names (VK_OEM_1, VK_END, ...), single letters (K, L, P), or hex codes (0xBA).\n\n";
 
@@ -920,7 +976,8 @@ struct OStimConfig {
         f << "npcSearchRadius="       << fbuf << "\n";
         std::snprintf(fbuf, sizeof(fbuf), "%.1f", std::clamp(furnitureSearchRadius, 2.0f, 20.0f));
         f << "furnitureSearchRadius=" << fbuf << "\n";
-        f << "autoUseFurniture="      << bstr(autoUseFurniture)   << "\n\n";
+        f << "autoUseFurniture="      << bstr(autoUseFurniture)   << "\n";
+        f << "suppressWantedInScene=" << bstr(suppressWantedInScene) << " ; suppress police/wanted level while a scene is active\n\n";
 
         f << "[Undressing]\n";
         f << "autoUndress="       << bstr(autoUndress)       << "\n";
@@ -937,6 +994,27 @@ struct OStimConfig {
         f << "enableCumDecals="  << bstr(enableCumDecals)  << "\n";
         std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(cumStrength, 0.0f, 2.0f));
         f << "cumStrength="      << fbuf << "\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(cumJetIntensity, 0.2f, 2.5f));
+        f << "cumJetIntensity="  << fbuf << "\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.0f", std::clamp(cumSprayHeightDeg, -60.0f, 60.0f));
+        f << "cumSprayHeightDeg=" << fbuf << " ; -60 = lower, 60 = higher\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.0f", std::clamp(cumSpraySideDeg, -60.0f, 60.0f));
+        f << "cumSpraySideDeg="  << fbuf << " ; -60 = left, 60 = right\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.0f", std::clamp(cumSprayWidthDeg, 0.0f, 45.0f));
+        f << "cumSprayWidthDeg=" << fbuf << " ; 0 = narrow, 45 = widest\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(cumColorRed, 0.0f, 1.5f));
+        f << "cumColorRed=" << fbuf << " ; red share of the fluid colour (1 = original)\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(cumColorGreen, 0.0f, 1.5f));
+        f << "cumColorGreen=" << fbuf << " ; green share of the fluid colour (1 = original)\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(cumColorBlue, 0.0f, 1.5f));
+        f << "cumColorBlue=" << fbuf << " ; blue share of the fluid colour (1 = original; lower = creamier)\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(cumOpacity, 0.1f, 3.0f));
+        f << "cumOpacity=" << fbuf << " ; how solid the fluid looks (1 = original)\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(cumThickness, 0.2f, 3.0f));
+        f << "cumThickness=" << fbuf << " ; how wide, raised and rounded the fluid is (1 = original)\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(cumViscosity, 0.25f, 4.0f));
+        f << "cumViscosity=" << fbuf << " ; runs slower and drips later when higher (1 = original)\n";
+        f << "cumSpurtCount="    << std::clamp(cumSpurtCount, 0, 15) << " ; 0=Auto, 1..15=explicit spurt count per climax\n";
         std::snprintf(fbuf, sizeof(fbuf), "%.1f", std::clamp(cumDurationSec, 30.0f, 600.0f));
         f << "cumDurationSec="   << fbuf << "\n";
         f << "enableSweat="      << bstr(enableSweat)      << "\n";
@@ -968,9 +1046,9 @@ struct OStimConfig {
         }
 
         f << "[Excitement]\n";
-        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(maleExcitementMult, 0.1f, 5.0f));
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(maleExcitementMult, 0.0f, 5.0f));
         f << "maleExcitementMult="   << fbuf << "\n";
-        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(femaleExcitementMult, 0.1f, 5.0f));
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(femaleExcitementMult, 0.0f, 5.0f));
         f << "femaleExcitementMult=" << fbuf << "\n";
         std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(excitementDecayRate, 0.0f, 5.0f));
         f << "excitementDecayRate="  << fbuf << "\n";
@@ -989,6 +1067,10 @@ struct OStimConfig {
         f << "[AutoMode]\n";
         f << "enableAutoModeDefault=" << bstr(enableAutoModeDefault) << "\n";
         f << "autoSpeedControl="      << bstr(autoSpeedControl)      << "\n";
+        f << "autoNextStage="         << bstr(autoNextStage)         << "\n";
+        f << "autoNextLoops="         << std::clamp(autoNextLoops, 1, 10) << "\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(transitionBlendSec, 0.0f, 1.5f));
+        f << "transitionBlendSec="    << fbuf << "\n";
         std::snprintf(fbuf, sizeof(fbuf), "%.1f", std::clamp(autoModeAnimDurationSec, 5.0f, 90.0f));
         f << "autoModeAnimDurationSec="     << fbuf << "\n";
         std::snprintf(fbuf, sizeof(fbuf), "%.1f", std::clamp(autoModeForeplayThreshold, 10.0f, 90.0f));
@@ -1005,11 +1087,17 @@ struct OStimConfig {
         f << "audioVolume=" << fbuf << "\n";
         std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(moanVolume, 0.0f, 1.0f));
         f << "moanVolume=" << fbuf << "\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(femaleVoiceVolume, 0.0f, 1.0f));
+        f << "femaleVoiceVolume=" << fbuf << "\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(maleVoiceVolume, 0.0f, 1.0f));
+        f << "maleVoiceVolume=" << fbuf << "\n";
         std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(sfxVolume, 0.0f, 1.0f));
         f << "sfxVolume=" << fbuf << "\n";
         std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(moanIntervalScale, 0.3f, 3.0f));
         f << "moanIntervalScale=" << fbuf << "\n";
-        f << "enableStrokeFoley=" << bstr(enableStrokeFoley) << "\n\n";
+        f << "enableStrokeFoley=" << bstr(enableStrokeFoley) << "\n";
+        f << "voicePackFemale=" << (voicePackFemale.empty() ? "default" : voicePackFemale) << "\n";
+        f << "voicePackMale="   << (voicePackMale.empty()   ? "default" : voicePackMale)   << "\n\n";
 
         f << "[Facial]\n";
         f << "enableFacial="         << bstr(enableFacial)         << "\n";
@@ -1017,7 +1105,10 @@ struct OStimConfig {
         std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(facialIntensity, 0.2f, 1.5f));
         f << "facialIntensity="      << fbuf << "\n";
         f << "useJsonExpressions="   << bstr(useJsonExpressions)   << "\n";
-        f << "enableAutoEyeContact=" << bstr(enableAutoEyeContact) << "\n\n";
+        f << "enableAutoEyeContact=" << bstr(enableAutoEyeContact) << "\n";
+        f << "enableAudioLipSync="   << bstr(enableAudioLipSync)   << "\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(lipSyncStrength, 0.2f, 2.0f));
+        f << "lipSyncStrength="      << fbuf << "\n\n";
 
         f << "[Camera]\n";
         f << "freeCamAutoOnStart="      << bstr(freeCamAutoOnStart) << "\n";
@@ -1059,30 +1150,28 @@ struct OStimConfig {
         f << "matchBarColorToGender=" << bstr(matchBarColorToGender) << "\n";
         f << "showKeyHints="          << bstr(showKeyHints)          << "\n\n";
 
-        f << "[LivingWorld]\n";
-        f << "enableBgNpcScenes="      << bstr(enableBgNpcScenes)      << "\n";
-        f << "bgNpcMaxThreads="        << std::clamp(bgNpcMaxThreads, 1, 3) << "\n";
-        std::snprintf(fbuf, sizeof(fbuf), "%.1f", std::clamp(bgNpcSpawnIntervalSec, 10.0f, 300.0f));
-        f << "bgNpcSpawnIntervalSec="  << fbuf << "\n";
-        std::snprintf(fbuf, sizeof(fbuf), "%.1f", std::clamp(bgNpcSearchRadius, 8.0f, 45.0f));
-        f << "bgNpcSearchRadius="      << fbuf << "\n";
-        f << "enableSocialReactions="  << bstr(enableSocialReactions)  << "\n";
-        f << "privateMode="            << bstr(privateMode)            << "\n";
-        f << "enablePoliceCrime="      << bstr(enablePoliceCrime)      << "\n";
-        f << "publicFineAmount="       << std::clamp(publicFineAmount, 0, 2000) << "\n";
-        f << "enableAftercare="        << bstr(enableAftercare)        << "\n";
-        std::snprintf(fbuf, sizeof(fbuf), "%.1f", std::clamp(aftercareDurationSec, 2.5f, 30.0f));
-        f << "aftercareDurationSec="   << fbuf << "\n";
-        f << "aftercareMode="          << std::clamp(aftercareMode, 0, 4) << "\n";
-        f << "enableRomanceSystem="    << bstr(enableRomanceSystem)    << "\n";
-        f << "enableEconomyServices="  << bstr(enableEconomyServices)  << "\n";
-        f << "enablePrivateArchive="   << bstr(enablePrivateArchive)   << "\n";
-        f << "archiveAutoScreenshot="  << bstr(archiveAutoScreenshot)  << "\n";
-        f << "enableAutoStrapon="      << bstr(enableAutoStrapon)      << "\n";
-        f << "enableSceneProps="       << bstr(enableSceneProps)       << "\n";
-        f << "enableVehicleRocking="   << bstr(enableVehicleRocking)   << "\n";
-        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(vehicleRockingStrength, 0.0f, 2.0f));
-        f << "vehicleRockingStrength=" << fbuf << "\n\n";
+        f << "[Gamepad]\n";
+        f << "gamepadEnabled="          << bstr(gamepadEnabled) << "\n";
+        f << "gamepadMenuChord="        << gamepad::menuChordIniToken(gamepadMenuChord)
+          << " ; LB+RB | LB+DPAD_DOWN | LB+BACK | L3+R3\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(gamepadStickSensitivity, 0.25f, 3.0f));
+        f << "gamepadStickSensitivity=" << fbuf << "\n";
+        std::snprintf(fbuf, sizeof(fbuf), "%.2f", std::clamp(gamepadDeadzone, 0.25f, 2.0f));
+        f << "gamepadDeadzone="         << fbuf << "\n";
+        f << "gamepadInvertY="          << bstr(gamepadInvertY) << "\n";
+        f << "gamepadEndSceneBind="     << gamepad::endSceneBindIniToken(gamepadEndSceneBind)
+          << " ; LB+B_OR_BACK | LB+B | RB+B | HOLD_BACK | L3+B | NONE\n";
+        f << "gamepadBindSpeed="        << gamepad::speedBindIniToken(gamepadBindSpeed)
+          << " ; DPAD+TRIGGERS | TRIGGERS | DPAD | BUMPERS | NONE\n";
+        f << "gamepadBindAutoMode="     << gamepad::actionBindIniToken(gamepadBindAutoMode) << "\n";
+        f << "gamepadBindPullout="      << gamepad::actionBindIniToken(gamepadBindPullout) << "\n";
+        f << "gamepadBindFreeCam="      << gamepad::actionBindIniToken(gamepadBindFreeCam) << "\n";
+        f << "gamepadBindCineCam="      << gamepad::actionBindIniToken(gamepadBindCineCam) << "\n";
+        f << "gamepadBindSwapRoles="    << gamepad::actionBindIniToken(gamepadBindSwapRoles) << "\n";
+        f << "gamepadBindSearchMenu="   << gamepad::actionBindIniToken(gamepadBindSearchMenu) << "\n";
+        f << "gamepadBindToggleHud="    << gamepad::actionBindIniToken(gamepadBindToggleHud) << "\n";
+        f << "gamepadQuickAlignMode="   << gamepad::quickAlignModeIniToken(gamepadQuickAlignMode)
+          << " ; OFF | TOGGLE (LB+R3) | HOLD_LB\n\n";
 
         f << "[Compatibility]\n";
         f << "allowSignatureResolve=" << bstr(allowSignatureResolve) << " ; RISKY: run on an unknown game build if all core addresses are found\n";
