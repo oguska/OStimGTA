@@ -396,6 +396,18 @@ static void testPengvinAssetDiscovery() {
     expect(fs::path(hostDataDir) / "ostimgta");
     expect(mod.parent_path() / "OStimGTA");
     expect(fs::path(soDir).parent_path() / "OStimGTA");
+    const auto seed = mod / "base" / "animations";
+    fs::create_directories(seed);
+    std::ofstream(seed / "sample") << "pack";
+    OStimConfig first{};
+    first.loadFromIni(mod.string());
+    CHECK(first.iniPath == hostDataDir + "/OStimGTA.ini");
+    CHECK(first.dataDir == hostDataDir + "/OStimGTA");
+    CHECK(fs::is_regular_file(fs::path(hostDataDir) / "OStimGTA/animations/sample"));
+    std::ofstream(fs::path(hostDataDir) / "OStimGTA/animations/sample") << "edited";
+    OStimConfig updated{};
+    updated.loadFromIni(mod.string());
+    CHECK(fs::file_size(fs::path(hostDataDir) / "OStimGTA/animations/sample") == 6);
     soDir.clear();
     hostDataDir.clear();
     fs::remove_all(root);

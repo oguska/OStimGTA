@@ -4727,7 +4727,10 @@ static void scriptMain() {
     g_dllDir  = dirOfModule(g_module);
 
     // 1. Load / auto-create OStimGTA.ini & resolve asset root
-    g_cfg.loadFromIni(g_dllDir, g_gameDir);
+    if (!g_cfg.loadFromIni(g_dllDir, g_gameDir)) {
+        skel::skelLog("OStimGTA: could not initialize writable data directory");
+        return;
+    }
 
     // 1b. Detect GTA VI language strictly on scriptMain fiber (fallback: Windows UI -> EN)
     g_hasLastGtaLang = false;

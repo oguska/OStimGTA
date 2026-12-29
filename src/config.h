@@ -18,6 +18,9 @@
 #define NOMINMAX
 #include <windows.h>
 
+#ifdef OSTIM_PENGVIN
+#include <filesystem>
+#endif
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -627,7 +630,29 @@ struct OStimConfig {
     // Loads OStimGTA.ini from <dllDir>\OStimGTA.ini, auto-creating it on first run.
     bool loadFromIni(const std::string& dllDir, const std::string& gameDir = {}) {
 #ifdef OSTIM_PENGVIN
-        iniPath = dllDir.empty() ? "OStimGTA.ini" : (dllDir + "/OStimGTA.ini");
+        // Browse replaces the whole package. Seed the writable pack only once.
+        namespace fs = std::filesystem;
+        const fs::path seed = fs::path(dllDir) / "base";
+        const char* host = pv_get_data_dir();
+        std::error_code ec;
+        if (!dllDir.empty() && host && *host && fs::is_directory(seed, ec)) {
+            const fs::path root(host), pack = root / "OStimGTA";
+            fs::create_directories(root, ec);
+            if (ec) return false;
+            if (!fs::exists(pack, ec)) {
+                std::string tmp = (root / ".seed-XXXXXX").string();
+                if (ec || !mkdtemp(tmp.data())) return false;
+                fs::copy(seed, tmp, fs::copy_options::recursive, ec);
+                if (!ec) fs::rename(tmp, pack, ec);
+                if (ec) {
+                    fs::remove_all(tmp, ec);
+                    return false;
+                }
+            }
+            iniPath = (root / "OStimGTA.ini").string();
+        } else {
+            iniPath = dllDir.empty() ? "OStimGTA.ini" : (dllDir + "/OStimGTA.ini");
+        }
 #else
         iniPath = dllDir.empty() ? "OStimGTA.ini" : (dllDir + "\\OStimGTA.ini");
 #endif
